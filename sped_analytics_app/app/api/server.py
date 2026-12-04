@@ -32,7 +32,7 @@ from app.exporter import excel_writer
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 EXPORT_DIR = config.DATA_DIR / "exports"
 UPLOAD_DIR = config.DATA_DIR / "uploads"
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.3.2"
 STATE_VERSION = 3
 
 
@@ -429,7 +429,7 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
     def options():
         out = {}
         for key, col in (("filial", "filial"), ("fornecedor", "fornecedor"), ("cfop", "cfop"), ("item", "item"),
-                         ("uf", "uf_filial"), ("ncm", "ncm")):
+                         ("uf", "uf_filial"), ("ncm", "ncm"), ("ex", "ex_tipi")):
             try:
                 out[key] = [[r["v"], r["l"]] for r in analytics.distinct_values(db, col, limit=5000)]
             except Exception:  # noqa: BLE001

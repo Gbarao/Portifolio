@@ -57,7 +57,7 @@ app/exporter/excel_writer.py
 app/api/server.py           todos os endpoints
 app/web/                    interface compilada (index.html + assets)
 frontend/src/               código-fonte da interface
-tests/                      138 testes + gerador de dados sintéticos
+tests/                      143 testes + gerador de dados sintéticos
 instalar.bat/.sh, iniciar.bat/.sh, iniciar_demonstracao.bat, abrir_no_navegador.bat, LEIA-ME.txt, README.md
 ```
 
@@ -82,7 +82,7 @@ Variáveis de ambiente: `SPED_DATA_DIR`, `SPED_PARSER_WORKERS` (padrão CPU−1)
 5. **Carga transacional no DuckDB**, um arquivo por transação; depois `rebuild_fato` para as competências afetadas.
 6. **Linhas originais:** cada linha do TXT vai também para `sf_linhas`/`ec_linhas` (ver §7).
 
-Gestão de arquivos: matriz de cobertura filial × mês, remoção de arquivo ou de competência (reconsolida), backup/restauração em .zip, log de importação, reconsolidação completa. `FATO_VERSION` ("3") em `aggregates.py`: ao mudar a lógica/esquema da fato, a base é recriada e reconsolidada sozinha na próxima abertura (usa os dados já importados).
+Gestão de arquivos: matriz de cobertura filial × mês, remoção de arquivo ou de competência (reconsolida), backup/restauração em .zip, log de importação, reconsolidação completa. `FATO_VERSION` ("4") em `aggregates.py`: ao mudar a lógica/esquema da fato, a base é recriada e reconsolidada sozinha na próxima abertura (usa os dados já importados).
 
 ### Registros lidos
 
@@ -252,10 +252,10 @@ Uma linha por item de entrada. Colunas: competência, filial (CNPJ, nome, UF, ra
 
 `app/database/analytics.py` (dimensões, métricas, agregação em duas fases) e `filter_builder.py` (filtros).
 
-- **Dimensões:** Unidade (filial), Fornecedor, CFOP, Item (código), Descrição do item, Competência, Ano, UF filial, Raiz CNPJ fornecedor, UF fornecedor, NCM, Tipo item, Item global (NCM|código), CST ICMS/PIS/Cofins, Natureza BC crédito, Conta contábil, Modelo do documento, Alíquota ICMS, Origem da linha, Status EFD, Nível de cruzamento.
+- **Dimensões:** Unidade (filial), Fornecedor, CFOP, Item (código), Descrição do item, Competência, Ano, UF filial, Raiz CNPJ fornecedor, UF fornecedor, NCM, EX TIPI (0200, campo EX_IPI), Tipo item, Item global (NCM|código), CST ICMS/PIS/Cofins, Natureza BC crédito, Conta contábil, Modelo do documento, Alíquota ICMS, Origem da linha, Status EFD, Nível de cruzamento.
 - **Métricas:** quantidade, unidade (ou "DIVERSAS"), preço médio, valor bruto, descontos, valor contábil, BC e valor de ICMS, BC e valor de ICMS-ST, ICMS-ST + FCP, BC e valor de IPI, CST/BC/valor de PIS e de Cofins, tributos recuperáveis, custo líquido, nº de linhas, nº de documentos (mais lento; lê a fato).
 - **Duas fases:** primeiro as N maiores chaves por valor, depois as métricas completas só para elas (evita agregar milhões de grupos para mostrar 5.000).
-- **Filtros globais** (aplicados na hora): período (de/até ou meses), filiais, UF filial, raiz filial, fornecedores, raiz fornecedor, busca por nome de fornecedor/item/filial, CFOP (lista e prefixo), itens, NCM (lista e prefixo).
+- **Filtros globais** (aplicados na hora): período (de/até ou meses), filiais, UF filial, raiz filial, fornecedores, raiz fornecedor, busca por nome de fornecedor/item/filial, CFOP (lista e prefixo), itens, NCM (lista exata e/ou inícios, que se somam; 8 dígitos = exata, menos = começa com), EX TIPI.
 - **Regras sob demanda:** construtor E/OU com grupos aninhados, sobre qualquer coluna da fato (16 operadores: igual, diferente, maior/menor, entre, em lista, começa/termina/contém, vazio/preenchido…), com prévia do SQL e teste (linhas e valores).
 - **Filtros salvos** (tabela `sys_filtros_salvos`, espelho em `user_presets.json`), por categoria; **análises congeladas** (snapshots em Parquet somente leitura, com hash SHA-256 de integridade, verificação, exportação e restauração do contexto); **estado da sessão** salvo automaticamente (`sys_sessao`, versão de estado 3).
 
@@ -374,7 +374,7 @@ Endpoints síncronos rodam no pool de threads; cada consulta usa cursor próprio
 ### 11.3 Layout de cada tela
 
 **Análise**
-1. Linha de filtros globais: botões **Período, Filial, Fornecedor, CFOP, Item, UF, Mais** (cada um abre um popover com busca instantânea e lista com valor contábil; "Mais" = razão social, raiz de CNPJ, descrição, prefixos de CFOP e NCM). À direita: "Recolher indicadores", tela cheia e a etiqueta da tabela consultada (`agg_*`/itens) com o tempo em ms. Abaixo, chip da regra ativa (se houver).
+1. Linha de filtros globais: botões **Período, Filial, Fornecedor, CFOP, Item, NCM (lista + colar lista), EX TIPI, UF, Mais** (cada um abre um popover com busca instantânea e lista com valor contábil; "Mais" = razão social, raiz de CNPJ, descrição, prefixos de CFOP e NCM). À direita: "Recolher indicadores", tela cheia e a etiqueta da tabela consultada (`agg_*`/itens) com o tempo em ms. Abaixo, chip da regra ativa (se houver).
 2. **Indicadores:** grade de 8 cartões (Valor contábil com nº de documentos/linhas, ICMS, ICMS-ST + FCP, IPI, PIS, COFINS, Tributos recuperáveis com % do valor contábil, Custo líquido) + cartão **Evolução mensal** (barras do valor contábil com a parcela recuperável em verde, últimos 24 meses, dica ao passar o mouse) em telas largas. Recolhido, vira uma linha de resumo.
 3. **Barra de visualização:** alternância **Árvore / Tabela / Mês a mês**; editor da hierarquia (reordenar e escolher níveis); escolha de **Colunas** (contador); "Recolher tudo"; **Exportar** (resumo, itens em xlsx/csv/parquet); **Congelar análise**.
 4. **Grade** (restante da altura, mínimo 220 px) com linha **Total** fixa no rodapé. Árvore: seta ▸ ou duplo clique abre o nível seguinte (Unidade ▸ Fornecedor ▸ CFOP ▸ Item), cada nível carregado só ao abrir.
@@ -428,7 +428,7 @@ Estado único salvo automaticamente na API (600 ms após a última mudança) e r
 
 ---
 
-## 12. Testes (138) e desempenho
+## 12. Testes (143) e desempenho
 
 | Arquivo | Qtde | Cobre |
 |---|---|---|
@@ -438,6 +438,7 @@ Estado único salvo automaticamente na API (600 ms após a última mudança) e r
 | `test_raw.py` | 10 | linhas guardadas idênticas ao TXT, saídas e canceladas presentes, contexto do pai, unidade na EFD, filtros, paginação, exportação, indexação |
 | `test_report.py` | 64 | 60 combinações de dimensões sem duplicidade, ordenação, limite, texto, filtros por valor, exportação |
 | `test_blocom_fornecedor.py` | 12 | Bloco M (coerente e com divergências, leiaute antigo, sem Bloco M), busca por fornecedor |
+| `test_ncm_ex.py` | 5 | EX TIPI na fato, filtro de NCM (exata, início, lista), EX TIPI como dimensão/filtro, migração sem reimportar |
 | `test_reindex.py` | 2 | arquivos antigos movidos e renomeados: indexação pela pasta e reimportação |
 
 Dados de teste: `tests/sample_data.py` gera SPED Fiscal e EFD-Contribuições sintéticos no leiaute oficial (2 filiais, 2 competências, NF com 2 itens e frete, emissão própria sem C170, uso e consumo, nota cancelada, saída, energia, CT-e, serviço A100/A170, F100/F120, C190/C191/C195, Bloco M e 1100/1500 coerentes). `tests/perf_gen.py` gera volume grande.
@@ -490,4 +491,4 @@ Cuidados já aprendidos: scripts com multiprocessing `spawn` exigem o guard `if 
 
 ## 16. Histórico (commits na branch)
 
-`fd423e3` sistema base → `fbaf8c3` instaladores → `ed6dab4` correção do cruzamento e relatório rápido → `d61c249` interface React (substitui NiceGUI) → `d224fba` telas SPED Fiscal / EFD-Contribuições → `2f6502c` relatório dinâmico (v2.2.0) → `822e00b` Bloco M, busca por fornecedor, interface ajustável (v2.3.0) → `f3f8e90` indexação a partir da pasta atual (v2.3.1).
+`fd423e3` sistema base → `fbaf8c3` instaladores → `ed6dab4` correção do cruzamento e relatório rápido → `d61c249` interface React (substitui NiceGUI) → `d224fba` telas SPED Fiscal / EFD-Contribuições → `2f6502c` relatório dinâmico (v2.2.0) → `822e00b` Bloco M, busca por fornecedor, interface ajustável (v2.3.0) → `f3f8e90` indexação a partir da pasta atual (v2.3.1) → filtro de NCM em lista e EX TIPI (v2.3.2).

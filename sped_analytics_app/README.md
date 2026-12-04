@@ -141,7 +141,9 @@ Interface ajustável à tela:
 
 1. **Análise**:
    - filtros globais em botões com busca instantânea (período, filial, fornecedor, CFOP, item, UF e "Mais":
-     razão social, raiz de CNPJ, descrição, prefixos de CFOP e NCM), aplicados na hora;
+     razão social, raiz de CNPJ, descrição, prefixo de CFOP), **NCM** (lista com busca ou colagem de uma lista: 8 dígitos = NCM exata,
+     menos dígitos = começa com; os critérios se somam) e **EX TIPI** (código EX do campo `EX_IPI` do registro 0200), aplicados na hora;
+     EX TIPI e NCM também são dimensões do Relatório dinâmico;
    - indicadores (valor contábil, ICMS, ST + FCP, IPI, PIS, COFINS, recuperáveis, custo líquido, documentos) e
      gráfico de evolução mensal;
    - três visões: **Árvore** (Empresa ▸ Fornecedor ▸ CFOP ▸ Item na mesma tabela, cada nível carregado só ao
@@ -238,7 +240,7 @@ pip install -r requirements-opcional.txt
 python -m pytest -q tests
 ```
 
-São 138 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_data.py`):
+São 143 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_data.py`):
 - `tests/test_pipeline.py` (18): detecção, duplicidade, retificadora, fechamento C170 = C190, rateio de frete,
   N1/N3/DOC, Exceção 2, 0175, filtros, auditoria, cobertura, exportação, snapshot, backup e remoção.
 - `tests/test_cruzamento.py` (22): cenários em que os dois arquivos **não** são espelhos. Numeração de itens
@@ -257,6 +259,8 @@ São 138 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_dat
   igual ao total da base e ao total devolvido, sem chave repetida (nenhum valor duplicado); PIS do relatório igual
   ao PIS bruto da EFD; colunas por competência somam a coluna total; ordenação, limite, texto, filtros por valor,
   API e exportação.
+- `tests/test_ncm_ex.py` (5): EX TIPI vindo do 0200 (vazio vira nulo), filtro de NCM exata/início/lista combinada, EX TIPI como
+  dimensão e filtro com totais iguais aos da base, opções dos filtros e **migração da base sem reimportar** (esquema antigo → reconsolidada).
 - `tests/test_reindex.py` (2): base de versão anterior (sem linhas originais) com os TXT movidos e renomeados —
   indexação pela pasta nova (reconhecimento por hash, caminho atualizado) e reimportação dos mesmos arquivos
   (só guarda as linhas, sem duplicar nada nem alterar a consolidação).

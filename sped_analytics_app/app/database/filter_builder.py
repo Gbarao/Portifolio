@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+import re
 from typing import Any
 
 from app import config
@@ -46,6 +47,7 @@ FIELDS: dict[str, tuple[str, str]] = {
     "descr_item": ("Descrição Item", "text"),
     "tipo_item": ("Tipo Item (0200)", "text"),
     "cod_ncm": ("NCM", "text"),
+    "ex_tipi": ("EX TIPI", "text"),
     "cest": ("CEST", "text"),
     "cod_barra": ("Código de Barras", "text"),
     "unid": ("Unidade", "text"),
@@ -244,15 +246,29 @@ def global_filters_sql(gf: dict | None, params: list) -> str:
     in_list("raiz_cnpj_fornecedor", gf.get("raizes_fornecedor"))
     in_list("cfop", gf.get("cfops"))
     in_list("cod_item_unificado", gf.get("itens"))
-    in_list("cod_ncm", gf.get("ncms"))
+    in_list("ex_tipi", gf.get("ex_tipis"))
     for key, col in (("busca_fornecedor", "razao_social_fornecedor"), ("busca_item", "descr_item"),
                      ("busca_filial", "nome_filial")):
         if gf.get(key):
             params.append(str(gf[key]).strip().lower())
             conds.append(f"contains(lower(coalesce({col}, '')), ${len(params)})")
-    if gf.get("ncm_prefixo"):
-        params.append(str(gf["ncm_prefixo"]).strip())
-        conds.append(f"starts_with(coalesce(cod_ncm, ''), ${len(params)})")
+    # NCM: lista exata (`ncms`) e/ou inícios de NCM (`ncm_prefixo`, vários separados por ; , ou espaço). Os critérios
+    # de NCM se somam (OU): "22030000, 1107" traz a NCM 22030000 e tudo que começa com 1107.
+    ncm_or: list[str] = []
+    exact = [re.sub(r"\D", "", str(v)) for v in _as_list(gf.get("ncms"))]
+    exact = [v for v in dict.fromkeys(exact) if v]
+    if exact:
+        ph = []
+        for v in exact:
+            params.append(v)
+            ph.append(f"${len(params)}")
+        ncm_or.append(f"cod_ncm IN ({', '.join(ph)})")
+    for p in dict.fromkeys(re.sub(r"\D", "", x) for x in re.split(r"[;,\s]+", str(gf.get("ncm_prefixo") or ""))):
+        if p:
+            params.append(p)
+            ncm_or.append(f"starts_with(coalesce(cod_ncm, ''), ${len(params)})")
+    if ncm_or:
+        conds.append("(" + " OR ".join(ncm_or) + ")")
     if gf.get("cfop_prefixo"):
         params.append(str(gf["cfop_prefixo"]).strip())
         conds.append(f"starts_with(coalesce(cfop, ''), ${len(params)})")
@@ -275,7 +291,7 @@ _GF_COLUMNS = {
     "competencias": "competencia", "comp_ini": "competencia", "comp_fim": "competencia", "ano": "competencia",
     "filiais": "cnpj_filial", "ufs_filial": "uf_filial", "raizes_filial": "raiz_cnpj_filial",
     "fornecedores": "cnpj_cpf_fornecedor", "raizes_fornecedor": "raiz_cnpj_fornecedor", "cfops": "cfop",
-    "itens": "cod_item_unificado", "ncms": "cod_ncm", "busca_fornecedor": "razao_social_fornecedor",
+    "itens": "cod_item_unificado", "ncms": "cod_ncm", "ex_tipis": "ex_tipi", "busca_fornecedor": "razao_social_fornecedor",
     "busca_item": "descr_item", "busca_filial": "nome_filial", "ncm_prefixo": "cod_ncm", "cfop_prefixo": "cfop",
 }
 

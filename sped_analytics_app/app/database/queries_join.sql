@@ -557,11 +557,12 @@ DELETE FROM fato_entradas_consolidadas WHERE competencia IN (SELECT competencia 
 -- Monta as linhas finais (SPED Fiscal + somente-EFD) com dimensões resolvidas
 CREATE OR REPLACE TEMP TABLE t_fato_new AS
 WITH cat AS (
-    SELECT DISTINCT ON (file_id, cod_item) file_id, cod_item, descr_item, tipo_item, cod_ncm, cest, cod_barra, unid_inv
+    SELECT DISTINCT ON (file_id, cod_item) file_id, cod_item, descr_item, tipo_item, cod_ncm, ex_ipi, cest, cod_barra,
+           unid_inv
     FROM sf_item_cad ORDER BY file_id, cod_item
 ), ecat AS (
     SELECT DISTINCT ON (file_id, cnpj_filial, cod_item) file_id, cnpj_filial, cod_item, descr_item, tipo_item, cod_ncm,
-           cod_barra, unid_inv
+           ex_ipi, cod_barra, unid_inv
     FROM ec_item_cad ORDER BY file_id, cnpj_filial, cod_item
 ), x AS (
     SELECT l.*, pc.nivel, pc.ec_file_id AS pc_ec_file_id, pc.cst_pis, pc.aliq_pis, pc.vl_bc_pis, pc.vl_pis,
@@ -575,7 +576,7 @@ SELECT x.competencia, x.cnpj_filial, x.origem, x.reg_doc, x.file_id AS file_id_s
        x.num_item, x.cod_item,
        coalesce(c.descr_item, ec.descr_item, CASE WHEN x.flag_item_sintetico THEN x.cod_item END) AS descr_item,
        x.descr_compl, coalesce(c.tipo_item, ec.tipo_item) AS tipo_item, coalesce(c.cod_ncm, ec.cod_ncm) AS cod_ncm,
-       c.cest, coalesce(c.cod_barra, ec.cod_barra) AS cod_barra, coalesce(x.unid, c.unid_inv, ec.unid_inv) AS unid,
+       nullif(trim(coalesce(c.ex_ipi, ec.ex_ipi)), '') AS ex_tipi, c.cest, coalesce(c.cod_barra, ec.cod_barra) AS cod_barra, coalesce(x.unid, c.unid_inv, ec.unid_inv) AS unid,
        x.cfop, x.cod_nat, x.cst_icms, x.aliq_icms, x.cst_ipi, x.aliq_ipi,
        x.cst_pis, x.aliq_pis, x.cst_cofins, x.aliq_cofins, x.nat_bc_cred AS nat_informada,
        x.cod_cta, x.qtd, x.vl_item, x.vl_desc, x.vl_rateio_c190, x.vl_contabil,
@@ -591,7 +592,7 @@ SELECT x.competencia, x.cnpj_filial, x.origem, x.reg_doc, x.ec_file_id AS file_i
        x.cod_part, x.cnpj_cpf_forn AS cnpj_cpf_fornecedor,
        x.cod_mod, x.cod_sit, x.ind_emit, x.ser AS serie, x.num_doc, x.chave, x.dt_doc, x.dt_e_s,
        x.num_item, x.cod_item, coalesce(ec.descr_item, x.descr_compl, x.cod_item) AS descr_item, x.descr_compl,
-       ec.tipo_item, ec.cod_ncm, ec.cod_barra, coalesce(x.unid, ec.unid_inv) AS unid,
+       ec.tipo_item, ec.cod_ncm, nullif(trim(ec.ex_ipi), '') AS ex_tipi, ec.cod_barra, coalesce(x.unid, ec.unid_inv) AS unid,
        x.cfop, x.cst_icms, x.aliq_icms,
        x.cst_pis, x.aliq_pis, x.cst_cofins, x.aliq_cofins, x.nat_bc_cred AS nat_informada,
        x.cod_cta, x.qtd, x.vl_item, x.vl_desc, 0 AS vl_rateio_c190, x.vl_contabil,

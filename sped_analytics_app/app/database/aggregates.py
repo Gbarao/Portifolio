@@ -14,7 +14,7 @@ As agregadas são mantidas de forma incremental, por competência, ao final de c
 from __future__ import annotations
 
 FATO = "fato_entradas_consolidadas"
-FATO_VERSION = "3"   # altere ao mudar o esquema/lógica da fato: força recriação + reconsolidação ao abrir
+FATO_VERSION = "4"   # altere ao mudar o esquema/lógica da fato: força recriação + reconsolidação ao abrir
 
 MEASURES = ["qtd", "vl_item", "vl_desc", "vl_rateio_c190", "vl_contabil", "vl_bc_icms", "vl_icms", "vl_bc_icms_st",
             "vl_icms_st", "vl_fcp", "vl_fcp_st", "vl_bc_ipi", "vl_ipi", "vl_bc_pis", "vl_pis", "vl_bc_cofins",
@@ -25,7 +25,7 @@ _BASE = ["competencia", "cnpj_filial", "nome_filial", "uf_filial", "raiz_cnpj_fi
          "cod_mod", "reg_doc", "ind_emit", "origem", "status_efd", "nivel_cruzamento_efd", "flag_item_sintetico",
          "flag_sem_c190"]
 _FORN = ["cnpj_cpf_fornecedor", "raiz_cnpj_fornecedor", "razao_social_fornecedor", "uf_fornecedor"]
-_ITEM = ["cod_item", "cod_item_unificado", "chave_item_global", "descr_item", "cod_ncm", "cest", "cod_cta",
+_ITEM = ["cod_item", "cod_item_unificado", "chave_item_global", "descr_item", "cod_ncm", "ex_tipi", "cest", "cod_cta",
          "aliq_pis", "aliq_cofins", "aliq_ipi"]
 
 # (tabela, dimensões, tabela de origem para a carga) — ordem: da menor para a maior

@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS fato_entradas_consolidadas (
     descr_compl               VARCHAR,
     tipo_item                 VARCHAR,
     cod_ncm                   VARCHAR,
+    ex_tipi                   VARCHAR,       -- código EX da TIPI (0200, campo EX_IPI)
     cest                      VARCHAR,
     cod_barra                 VARCHAR,
     unid                      VARCHAR,

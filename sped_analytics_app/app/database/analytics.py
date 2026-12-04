@@ -28,6 +28,7 @@ DIMENSIONS: dict[str, tuple[str, str, str | None, str | None]] = {
                         "razao_social_fornecedor"),
     "uf_fornecedor": ("UF Fornecedor", "uf_fornecedor", None, None),
     "ncm": ("NCM", "cod_ncm", None, None),
+    "ex_tipi": ("EX TIPI", "ex_tipi", None, None),
     "tipo_item": ("Tipo Item", "tipo_item", None, None),
     "item_global": ("Item Global (NCM|Código)", "chave_item_global", "max(descr_item)", "descr_item"),
     "cst_icms": ("CST ICMS", "cst_icms", None, None),
@@ -251,6 +252,7 @@ _OPTION_SPEC = {
     "cfop": ("cfop", None, set()),
     "item": ("cod_item_unificado", "max(descr_item)", {"descr_item"}),
     "ncm": ("cod_ncm", None, set()),
+    "ex_tipi": ("ex_tipi", None, set()),
 }
 
 

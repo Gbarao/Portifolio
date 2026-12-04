@@ -1,10 +1,10 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Building2, CalendarRange, ChevronDown, FilterX, Hash, Layers, MapPin, Package, Plus, Search, SlidersHorizontal, Truck, X } from 'lucide-react'
+import { Barcode, Building2, CalendarRange, ChevronDown, FilterX, Hash, Layers, MapPin, Package, Plus, Search, SlidersHorizontal, Tag, Truck, X } from 'lucide-react'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { fmtCnpj, fmtComp } from '../lib/format'
 import { useApp } from '../lib/store'
 import type { GlobalFilters, Opt } from '../lib/types'
-import { Button, Checkbox, cx, Input, Popover, Select } from './ui'
+import { Badge, Button, Checkbox, cx, Input, Popover, Select } from './ui'
 
 function norm(s: string) {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -87,7 +87,11 @@ export function FilterBar() {
 
   const periodo = gf.competencias?.length ? `${gf.competencias.length} mês(es)`
     : gf.comp_ini || gf.comp_fim ? `${gf.comp_ini ? fmtComp(gf.comp_ini) : '…'} – ${gf.comp_fim ? fmtComp(gf.comp_fim) : '…'}` : undefined
-  const textCount = ['raizes_fornecedor', 'busca_fornecedor', 'cfop_prefixo', 'busca_item', 'ncm_prefixo'].filter((k) => (gf as any)[k]?.length).length
+  const ncmPrefixes = splitNcm(gf.ncm_prefixo)
+  const ncmCount = (gf.ncms?.length ?? 0) + ncmPrefixes.length
+  const ncmSummary = ncmCount === 1 ? [...(gf.ncms ?? []), ...ncmPrefixes.map((p) => `${p}*`)][0]
+    : ncmCount ? `${ncmCount} NCMs/inícios` : undefined
+  const textCount = ['raizes_fornecedor', 'busca_fornecedor', 'cfop_prefixo', 'busca_item'].filter((k) => (gf as any)[k]?.length).length
   const any = Object.keys(gf).length > 0
 
   const sum1 = (arr: string[] | undefined, list: Opt[] | undefined, fmt?: (v: string) => string) =>
@@ -140,6 +144,12 @@ export function FilterBar() {
       <FilterButton icon={<Package className="h-4 w-4" />} label="Item" count={gf.itens?.length ?? 0} summary={sum1(gf.itens, options?.item)}>
         <MultiList options={options?.item ?? []} value={gf.itens ?? []} onChange={(v) => upd({ itens: v })} />
       </FilterButton>
+      <FilterButton icon={<Barcode className="h-4 w-4" />} label="NCM" count={ncmCount} summary={ncmSummary}>
+        <NcmFilter gf={gf} upd={upd} options={options?.ncm ?? []} />
+      </FilterButton>
+      <FilterButton icon={<Tag className="h-4 w-4" />} label="EX TIPI" count={gf.ex_tipis?.length ?? 0} summary={gf.ex_tipis?.join(', ')}>
+        <MultiList options={options?.ex ?? []} value={gf.ex_tipis ?? []} onChange={(v) => upd({ ex_tipis: v })} />
+      </FilterButton>
       <FilterButton icon={<MapPin className="h-4 w-4" />} label="UF" count={gf.ufs_filial?.length ?? 0} summary={gf.ufs_filial?.join(', ')}>
         <MultiList options={options?.uf ?? []} value={gf.ufs_filial ?? []} onChange={(v) => upd({ ufs_filial: v })} />
       </FilterButton>
@@ -160,12 +170,12 @@ export function FilterBar() {
 function MoreFilters({ gf, upd }: { gf: GlobalFilters; upd: (p: Partial<GlobalFilters>) => void }) {
   const [v, setV] = useState({
     raizes: (gf.raizes_fornecedor || []).join('; '), forn: gf.busca_fornecedor || '', cfop: gf.cfop_prefixo || '',
-    item: gf.busca_item || '', ncm: gf.ncm_prefixo || '',
+    item: gf.busca_item || '',
   })
   const apply = () => upd({
     raizes_fornecedor: v.raizes.split(/[;,\s]+/).map((x) => x.replace(/\D/g, '')).filter(Boolean),
     busca_fornecedor: v.forn.trim() || undefined, cfop_prefixo: v.cfop.trim() || undefined,
-    busca_item: v.item.trim() || undefined, ncm_prefixo: v.ncm.trim() || undefined,
+    busca_item: v.item.trim() || undefined,
   })
   const f = (k: keyof typeof v, label: string, ph: string) => (
     <label className="space-y-1 text-[12px] text-muted">
@@ -178,13 +188,62 @@ function MoreFilters({ gf, upd }: { gf: GlobalFilters; upd: (p: Partial<GlobalFi
       {f('forn', 'Razão social do fornecedor contém', 'ex.: distribuidora')}
       {f('raizes', 'Raiz de CNPJ do fornecedor (8 dígitos)', 'ex.: 12345678; 87654321')}
       {f('item', 'Descrição do item contém', 'ex.: malte')}
-      <div className="grid grid-cols-2 gap-2">
-        {f('cfop', 'CFOP começa com', 'ex.: 1.1 → 11')}
-        {f('ncm', 'NCM começa com', 'ex.: 2203')}
-      </div>
+      {f('cfop', 'CFOP começa com', 'ex.: 1.1 → 11')}
       <div className="flex justify-end gap-2 pt-1">
-        <Button size="sm" variant="ghost" onClick={() => { setV({ raizes: '', forn: '', cfop: '', item: '', ncm: '' }); upd({ raizes_fornecedor: [], busca_fornecedor: undefined, cfop_prefixo: undefined, busca_item: undefined, ncm_prefixo: undefined }) }}>Limpar</Button>
+        <Button size="sm" variant="ghost" onClick={() => { setV({ raizes: '', forn: '', cfop: '', item: '' }); upd({ raizes_fornecedor: [], busca_fornecedor: undefined, cfop_prefixo: undefined, busca_item: undefined }) }}>Limpar</Button>
         <Button size="sm" variant="primary" onClick={apply}>Aplicar</Button>
+      </div>
+    </div>
+  )
+}
+
+/** Separa uma lista de NCMs (vírgula, ponto e vírgula, espaço, quebra de linha), mantendo só os dígitos. */
+function splitNcm(s?: string | null): string[] {
+  return Array.from(new Set((s || '').split(/[;,\s]+/).map((x) => x.replace(/\D/g, '')).filter(Boolean)))
+}
+
+/**
+ * Filtro de NCM: lista com busca (marcar as que interessam) e colagem de uma lista (ex.: de uma planilha).
+ * Entrada com 8 dígitos = NCM exata; com menos dígitos = "começa com" (ex.: 2203 → todo o capítulo/posição).
+ * Os critérios se somam (OU).
+ */
+function NcmFilter({ gf, upd, options }: { gf: GlobalFilters; upd: (p: Partial<GlobalFilters>) => void; options: Opt[] }) {
+  const [txt, setTxt] = useState('')
+  const prefixes = splitNcm(gf.ncm_prefixo)
+  const parsed = splitNcm(txt)
+  const add = () => {
+    const exact = parsed.filter((x) => x.length === 8)
+    const pref = parsed.filter((x) => x.length < 8)
+    upd({
+      ncms: Array.from(new Set([...(gf.ncms ?? []), ...exact])),
+      ncm_prefixo: Array.from(new Set([...prefixes, ...pref])).join('; ') || undefined,
+    })
+    setTxt('')
+  }
+  const fmt = (v: string) => (v.length === 8 ? v.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1.$2.$3') : v)
+  return (
+    <div className="flex w-[380px] flex-col">
+      <MultiList options={options} value={gf.ncms ?? []} onChange={(v) => upd({ ncms: v })} format={fmt} />
+      <div className="space-y-2 border-t p-3">
+        <div className="text-[12px] font-medium">Colar lista de NCMs</div>
+        <textarea value={txt} onChange={(e) => setTxt(e.target.value)} rows={3}
+          placeholder={'Uma por linha, ou separadas por vírgula.\n22030000 · 2203.00.00 · 1107 (todas que começam com 1107)'}
+          className="w-full resize-y rounded-lg border bg-panel px-2.5 py-2 font-mono text-[12px] placeholder:text-muted/70 focus-ring" />
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11.5px] text-muted">{parsed.length ? `${parsed.filter((x) => x.length === 8).length} exata(s) · ${parsed.filter((x) => x.length < 8).length} início(s)` : '8 dígitos = exata; menos = começa com'}</span>
+          <Button size="sm" variant="primary" disabled={!parsed.length} onClick={add}>Adicionar</Button>
+        </div>
+        {prefixes.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11.5px] text-muted">Começa com:</span>
+            {prefixes.map((p) => (
+              <Badge key={p} tone="accent" className="py-1"><span className="font-mono">{p}*</span>
+                <button className="ml-1 opacity-70 hover:opacity-100" aria-label={`Remover ${p}`}
+                  onClick={() => upd({ ncm_prefixo: prefixes.filter((x) => x !== p).join('; ') || undefined })}><X className="h-3 w-3" /></button>
+              </Badge>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )
