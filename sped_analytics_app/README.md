@@ -247,7 +247,7 @@ pip install -r requirements-opcional.txt
 python -m pytest -q tests
 ```
 
-São 154 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_data.py`):
+São 155 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_data.py`):
 - `tests/test_pipeline.py` (18): detecção, duplicidade, retificadora, fechamento C170 = C190, rateio de frete,
   N1/N3/DOC, Exceção 2, 0175, filtros, auditoria, cobertura, exportação, snapshot, backup e remoção.
 - `tests/test_cruzamento.py` (22): cenários em que os dois arquivos **não** são espelhos. Numeração de itens
@@ -266,7 +266,8 @@ São 154 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_dat
   igual ao total da base e ao total devolvido, sem chave repetida (nenhum valor duplicado); PIS do relatório igual
   ao PIS bruto da EFD; colunas por competência somam a coluna total; ordenação, limite, texto, filtros por valor,
   API e exportação.
-- `tests/test_saidas.py` (6): base de saídas (valor por nota = VL_DOC, só saídas, NCM só com C170, valores do C170
+- `tests/test_saidas.py` (7): inclui operação longa em andamento — base de saídas responde "montando" com progresso,
+  relatório devolve 409 na hora, salvamento da tela e tela Arquivos respondem sem esperar; base de saídas (valor por nota = VL_DOC, só saídas, NCM só com C170, valores do C170
   iguais ao arquivo), PIS/COFINS do documento rateado, alíquota média por UF do destinatário, API sem afetar as entradas,
   reconstrução quando os arquivos mudam e conferência com o C190 (inclusive arquivo com C170 que não fecha).
 - `tests/test_janela.py` (2): abertura sem terminal (como o `pythonw.exe`) com saída no `data/logs/app.log` e aviso

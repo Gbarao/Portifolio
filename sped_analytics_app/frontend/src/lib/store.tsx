@@ -77,11 +77,23 @@ export function AppProvider({ meta, initial, children }: { meta: Meta; initial: 
     setState((s) => ({ ...s, ...(typeof patch === 'function' ? patch(s) : patch) }))
   }, [])
 
-  // salvamento automático da sessão (restaurada ao reabrir o programa)
+  // salvamento automático da sessão (restaurada ao reabrir o programa). Uma gravação por vez: se outra estiver em
+  // andamento, só a versão mais recente é enviada quando ela terminar (nunca acumula requisições).
+  const saving = useRef<{ busy: boolean; pending: UiState | null }>({ busy: false, pending: null })
+  const save = useCallback((st: UiState) => {
+    if (saving.current.busy) { saving.current.pending = st; return }
+    saving.current.busy = true
+    api.put('/api/state', st).catch(() => {}).finally(() => {
+      saving.current.busy = false
+      const next = saving.current.pending
+      saving.current.pending = null
+      if (next) save(next)
+    })
+  }, [])
   useEffect(() => {
     window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => { api.put('/api/state', state).catch(() => {}) }, 600)
-  }, [state])
+    saveTimer.current = window.setTimeout(() => save(state), 600)
+  }, [state, save])
 
   const reloadOptions = useCallback(async () => { setOptions(await api.get('/api/options')) }, [])
   const reloadLibrary = useCallback(async () => {

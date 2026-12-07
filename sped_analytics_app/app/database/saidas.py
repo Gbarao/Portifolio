@@ -17,6 +17,7 @@ Valores que só fazem sentido nas entradas (tributos recuperáveis, custo líqui
 """
 from __future__ import annotations
 
+import threading
 import time
 
 from app import config
@@ -68,20 +69,59 @@ def status(db) -> dict:
     return {"sem_linhas": int(n)}
 
 
-def ensure(db) -> dict:
-    """Garante a base de saídas atualizada (refaz só quando os arquivos mudam). Devolve {linhas, segundos, refeita}."""
+def _is_current(cur, sig: str) -> bool:
+    cur.execute("CREATE TABLE IF NOT EXISTS sys_meta (chave VARCHAR PRIMARY KEY, valor VARCHAR)")
+    old = cur.execute("SELECT valor FROM sys_meta WHERE chave = 'saidas_sig'").fetchone()
+    exists = cur.execute("SELECT count(*) FROM information_schema.tables WHERE table_name IN (?, ?)",
+                         [SAIDAS, CONF]).fetchone()[0] == 2
+    return bool(exists and old and old[0] == sig)
+
+
+# Montagem em segundo plano (usada pela interface): a requisição nunca fica presa esperando a montagem.
+_BG = {"running": False, "frac": 0.0, "msg": "", "error": None}
+_BG_LOCK = threading.Lock()
+
+
+def request(db) -> dict:
+    """Situação da base de saídas sem bloquear: {ready} ou {ready: False, building, frac, msg, error}.
+    Se estiver desatualizada e nada estiver rodando, inicia a montagem em segundo plano."""
+    sig = _signature(db)
+    cur = db.cursor()
+    try:
+        if _is_current(cur, sig):
+            return {"ready": True}
+    finally:
+        cur.close()
+    with _BG_LOCK:
+        if not _BG["running"]:
+            _BG.update(running=True, frac=0.0, msg="Aguardando outra operação terminar…", error=None)
+            threading.Thread(target=_background, args=(db,), daemon=True, name="saidas").start()
+        return {"ready": False, "building": True, "frac": _BG["frac"], "msg": _BG["msg"], "error": _BG["error"]}
+
+
+def _background(db) -> None:
+    def prog(msg: str, frac: float) -> None:
+        _BG.update(msg=msg, frac=round(frac, 3))
+    try:
+        ensure(db, prog)
+    except Exception as e:  # noqa: BLE001
+        _BG["error"] = f"{type(e).__name__}: {e}"
+    finally:
+        with _BG_LOCK:
+            _BG["running"] = False
+
+
+def ensure(db, progress=None) -> dict:
+    """Garante a base de saídas atualizada (refaz só quando os arquivos mudam). Devolve {linhas, segundos, refeita}.
+    Bloqueia até terminar (a interface usa `request`, que monta em segundo plano)."""
     sig = _signature(db)
     with db.write_lock:
         cur = db.cursor()
         try:
-            cur.execute("CREATE TABLE IF NOT EXISTS sys_meta (chave VARCHAR PRIMARY KEY, valor VARCHAR)")
-            old = cur.execute("SELECT valor FROM sys_meta WHERE chave = 'saidas_sig'").fetchone()
-            exists = cur.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = ?",
-                                 [SAIDAS]).fetchone()[0] > 0
-            if exists and old and old[0] == sig:
+            if _is_current(cur, sig):
                 return {"refeita": False}
             t0 = time.perf_counter()
-            _build(cur)
+            _build(cur, progress)
             cur.execute("INSERT OR REPLACE INTO sys_meta VALUES ('saidas_sig', ?)", [sig])
             n = cur.execute(f"SELECT count(*) FROM {SAIDAS}").fetchone()[0]
             return {"refeita": True, "linhas": int(n), "segundos": round(time.perf_counter() - t0, 2)}
@@ -116,7 +156,7 @@ def drop(db) -> None:
             cur.close()
 
 
-def _build(cur) -> None:
+def _build(cur, progress=None) -> None:
     sit = ", ".join(f"'{c}'" for c in config.COD_SIT_EXCLUIDOS)
     docs_in = ", ".join(f"'{r}'" for r in DOC_REGS)
     anal_in = ", ".join(f"'{r}'" for r in ANAL_REGS)
@@ -333,7 +373,9 @@ def _build(cur) -> None:
         LEFT JOIN a ON a.file_id = f.file_id AND a.doc_line = f.doc_line""")
     cur.execute("BEGIN TRANSACTION")
     try:
-        for s in sqls:
+        for i, s in enumerate(sqls):
+            if progress:
+                progress("Montando a base de saídas do SPED Fiscal", i / len(sqls))
             cur.execute(s)
         cur.execute("COMMIT")
     except Exception:

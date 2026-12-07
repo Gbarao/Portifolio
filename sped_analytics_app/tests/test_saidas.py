@@ -19,6 +19,18 @@ def env(tmp_path_factory):
     db.close()
 
 
+def wait_ready(c, timeout=60):
+    import time
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        st = c.get("/api/saidas/status").json()
+        if st["ready"]:
+            return st
+        assert not st.get("error"), st
+        time.sleep(0.1)
+    raise AssertionError("base de saídas não ficou pronta")
+
+
 def q(db, sql):
     return db.query(sql).to_dicts()
 
@@ -114,6 +126,7 @@ def test_conferencia_com_o_c190(env):
     db.con.execute("UPDATE sf_linhas SET linha = ? WHERE file_id = ? AND line_no = ?", [old.replace("|12,00|120,00|", "|12,00|121,00|"), fid, ln])
     db.con.execute("DELETE FROM sys_meta WHERE chave = 'saidas_sig'")
     try:
+        wait_ready(c)
         r2 = c.get("/api/saidas/conferencia").json()
         assert r2["divergentes"] == 1
         d = dict(zip(r2["docs"]["columns"], r2["docs"]["rows"][0]))
@@ -122,3 +135,36 @@ def test_conferencia_com_o_c190(env):
     finally:
         db.con.execute("UPDATE sf_linhas SET linha = ? WHERE file_id = ? AND line_no = ?", [old, fid, ln])
         db.con.execute("DELETE FROM sys_meta WHERE chave = 'saidas_sig'")
+
+
+def test_montagem_em_segundo_plano_nao_trava_a_interface(env):
+    """Enquanto uma operação longa segura a base (importação, reconsolidação...), as requisições respondem na hora:
+    a base de saídas informa 'montando' com progresso e o salvamento da tela não espera."""
+    import threading
+    import time
+    c, db = env["c"], env["db"]
+    wait_ready(c)
+    db.con.execute("DELETE FROM sys_meta WHERE chave = 'saidas_sig'")       # força remontagem
+    release = threading.Event()
+
+    def hold():
+        with db.write_lock:                                                  # "importação longa"
+            release.wait(10)
+    th = threading.Thread(target=hold)
+    th.start()
+    try:
+        time.sleep(0.1)
+        t0 = time.time()
+        st = c.get("/api/saidas/status").json()
+        r = c.post("/api/report", json={"base": "saidas", "rows": ["cfop"], "metrics": ["vl_contabil"]})
+        put = c.put("/api/state", json={"page": "arquivos"})
+        files = c.get("/api/hub/files")
+        assert time.time() - t0 < 3
+        assert st["ready"] is False and st["building"] and "Aguardando" in st["msg"]
+        assert r.status_code == 409 and "sendo montada" in r.json()["detail"]
+        assert put.status_code == 200 and files.status_code == 200
+    finally:
+        release.set()
+        th.join()
+    assert wait_ready(c)["ready"]
+    assert c.post("/api/report", json={"base": "saidas", "rows": ["cfop"], "metrics": ["vl_contabil"]}).status_code == 200

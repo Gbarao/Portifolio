@@ -32,7 +32,7 @@ from app.exporter import excel_writer
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 EXPORT_DIR = config.DATA_DIR / "exports"
 UPLOAD_DIR = config.DATA_DIR / "uploads"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 STATE_VERSION = 3
 
 
@@ -195,22 +195,25 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
     def _base(q: dict) -> str:
         """'entradas' (consolidado) ou 'saidas' (SPED Fiscal); a base de saídas é montada/atualizada sob demanda."""
         b = q.get("base") if q.get("base") in analytics.BASES else "entradas"
-        if b == "saidas":
-            saidas.ensure(db)
+        if b == "saidas" and not saidas.request(db)["ready"]:
+            # resposta imediata: a interface acompanha a montagem por /api/saidas/status (nada fica preso esperando)
+            raise HTTPException(409, "A base de saídas está sendo montada; aguarde a barra de progresso.")
         return b
 
     @api.get("/api/saidas/status")
     def saidas_status():
-        return _json({**saidas.status(db), **saidas.ensure(db)})
+        return _json({**saidas.status(db), **saidas.request(db)})
 
     @api.get("/api/saidas/conferencia")
     def saidas_conf():
+        _base({"base": "saidas"})
         r = saidas.conferencia(db)
         return _json({"resumo": payload(r["resumo"]), "docs": payload(r["docs"]), "divergentes": r["divergentes"],
                       "notas": r["notas"], **saidas.status(db)})
 
     @api.post("/api/export/saidas-conferencia")
     def export_saidas_conf():
+        _base({"base": "saidas"})
         r = saidas.conferencia(db, limit=excel_writer.EXCEL_MAX_ROWS)
         p = _export_name("conferencia_saidas_sped", "xlsx")
         excel_writer.export_frames_excel(p, {"Resumo": r["resumo"], "Notas com diferenca": r["docs"]},

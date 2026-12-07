@@ -115,6 +115,7 @@ class SpedDatabase:
         self.parquet_dir = Path(parquet_dir or config.PARQUET_DIR)
         self.parquet_dir.mkdir(parents=True, exist_ok=True)
         self.write_lock = threading.RLock()
+        self._session_lock = threading.Lock()
         self.needs_rebuild = False
         self.con = self._connect()
         self._init_schema()
@@ -731,9 +732,15 @@ class SpedDatabase:
         return json.loads(v) if v else default
 
     def session_set(self, chave: str, valor) -> None:
-        with self.write_lock:
-            self.con.execute("INSERT OR REPLACE INTO sys_sessao VALUES (?, ?, current_timestamp)",
-                             [chave, json.dumps(valor, ensure_ascii=False, default=str)])
+        # Não usa write_lock: o salvamento automático da tela não pode esperar uma importação/reconsolidação longa
+        # (requisições presas esgotam as conexões do navegador e a interface "congela").
+        with self._session_lock:
+            cur = self.cursor()
+            try:
+                cur.execute("INSERT OR REPLACE INTO sys_sessao VALUES (?, ?, current_timestamp)",
+                            [chave, json.dumps(valor, ensure_ascii=False, default=str)])
+            finally:
+                cur.close()
         try:
             config.SESSION_PATH.write_text(json.dumps({chave: valor}, ensure_ascii=False, default=str),
                                            encoding="utf-8")

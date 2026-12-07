@@ -27,9 +27,16 @@ export function FilesPage() {
   const [job, setJob] = useState<Job | null>(null)
   const [result, setResult] = useState<any>(null)
 
+  const [loadErr, setLoadErr] = useState<string | null>(null)
   const refresh = useCallback(async () => {
-    const [s, c, f] = await Promise.all([api.get('/api/hub/stats'), api.get('/api/hub/coverage'), api.get('/api/hub/files')])
-    setStats(s); setCov(c); setFiles(f)
+    // cada bloco carrega por conta própria: um que falhe não deixa os outros em "Carregando…"
+    setLoadErr(null)
+    const fail = (e: any) => setLoadErr(e?.message || 'Falha ao carregar')
+    await Promise.all([
+      api.get('/api/hub/stats').then(setStats).catch(fail),
+      api.get('/api/hub/coverage').then(setCov).catch(fail),
+      api.get('/api/hub/files').then(setFiles).catch(fail),
+    ])
   }, [])
   useEffect(() => { refresh() }, [refresh])
 
@@ -56,6 +63,12 @@ export function FilesPage() {
 
   return (
     <div className="flex flex-col gap-3 p-3 tall:gap-4 tall:p-5">
+      {loadErr && (
+        <div className="flex items-center gap-3 rounded-lg border border-bad/40 bg-bad/10 px-3 py-2 text-[12.5px]">
+          <span className="flex-1">Não foi possível carregar parte da tela: {loadErr}</span>
+          <Button size="sm" onClick={() => refresh()}>Tentar de novo</Button>
+        </div>
+      )}
       <StatsRow stats={stats} />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.25fr_1fr]">
         <ImportCard running={running} job={job} result={result} onStart={(id) => follow(id, (j) => {

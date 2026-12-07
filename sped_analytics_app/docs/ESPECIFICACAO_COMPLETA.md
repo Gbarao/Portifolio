@@ -57,7 +57,7 @@ app/exporter/excel_writer.py
 app/api/server.py           todos os endpoints
 app/web/                    interface compilada (index.html + assets)
 frontend/src/               código-fonte da interface
-tests/                      154 testes + gerador de dados sintéticos
+tests/                      155 testes + gerador de dados sintéticos
 instalar.bat/.sh, iniciar.bat/.sh, iniciar_demonstracao.bat, abrir_no_navegador.bat, LEIA-ME.txt, README.md
 ```
 
@@ -424,11 +424,11 @@ Modelos prontos: Unidade›Fornecedor›CFOP›Descrição do item (valores e tr
 Sem terminal (v2.4.0): o instalador cria o atalho "Consolidacao Fiscal SPED" na Área de Trabalho para `pythonw.exe -m app.main`, e o `iniciar.bat` usa `pythonw` quando o pywebview está instalado; a saída vai para `data/logs/app.log`. A janela abre na hora com "Abrindo…" enquanto a base e o servidor sobem em segundo plano; se a base já estiver em uso por outra janela, mostra "O programa já está aberto". Janela nativa abre maximizada (mínimo 960×600) e aceita zoom do navegador (Ctrl +, Ctrl −, Ctrl 0, Ctrl + roda) e seleção/cópia de texto; painéis laterais com largura arrastável e recolhíveis; painéis inferiores com altura arrastável; tela cheia nas tabelas; indicadores e montagem recolhíveis; espaçamentos menores em telas baixas. Sem pywebview, o programa abre no navegador em `127.0.0.1`.
 
 ### 11.6 Estado e desempenho no cliente
-Estado único salvo automaticamente na API (600 ms após a última mudança) e restaurado ao abrir; normalizado ao carregar (descarta dimensões/métricas que não existem mais, migra estado de versões anteriores); consultas com debounce e cancelamento por geração; árvore busca só o nível aberto; contagem de documentos chega depois, sem travar a tela; grades virtualizadas; exportações geradas no servidor com aviso e abertura da pasta.
+Estado único salvo automaticamente na API (600 ms após a última mudança; uma gravação por vez, sem depender do `write_lock`, para nunca acumular requisições durante operações longas) e restaurado ao abrir; normalizado ao carregar (descarta dimensões/métricas que não existem mais, migra estado de versões anteriores); consultas com debounce e cancelamento por geração; árvore busca só o nível aberto; contagem de documentos chega depois, sem travar a tela; grades virtualizadas; exportações geradas no servidor com aviso e abertura da pasta.
 
 ---
 
-## 12. Testes (154) e desempenho
+## 12. Testes (155) e desempenho
 
 | Arquivo | Qtde | Cobre |
 |---|---|---|
@@ -438,7 +438,7 @@ Estado único salvo automaticamente na API (600 ms após a última mudança) e r
 | `test_raw.py` | 10 | linhas guardadas idênticas ao TXT, saídas e canceladas presentes, contexto do pai, unidade na EFD, filtros, paginação, exportação, indexação |
 | `test_report.py` | 64 | 60 combinações de dimensões sem duplicidade, ordenação, limite, texto, filtros por valor, exportação |
 | `test_blocom_fornecedor.py` | 12 | Bloco M (coerente e com divergências, leiaute antigo, sem Bloco M), busca por fornecedor |
-| `test_saidas.py` | 6 | saídas do SPED Fiscal: valores do C170, rateio do C190, PIS/COFINS do documento, conferência nota a nota |
+| `test_saidas.py` | 7 | saídas do SPED Fiscal: valores do C170, rateio do C190, PIS/COFINS do documento, conferência nota a nota |
 | `test_janela.py` | 2 | abertura sem terminal e aviso de programa já aberto |
 | `test_aliquota_media.py` | 3 | alíquota média efetiva por UF, empresa e NCM (fato = agregadas = total) |
 | `test_ncm_ex.py` | 5 | EX TIPI na fato, filtro de NCM (exata, início, lista), EX TIPI como dimensão/filtro, migração sem reimportar |
@@ -494,4 +494,4 @@ Cuidados já aprendidos: scripts com multiprocessing `spawn` exigem o guard `if 
 
 ## 16. Histórico (commits na branch)
 
-`fd423e3` sistema base → `fbaf8c3` instaladores → `ed6dab4` correção do cruzamento e relatório rápido → `d61c249` interface React (substitui NiceGUI) → `d224fba` telas SPED Fiscal / EFD-Contribuições → `2f6502c` relatório dinâmico (v2.2.0) → `822e00b` Bloco M, busca por fornecedor, interface ajustável (v2.3.0) → `f3f8e90` indexação a partir da pasta atual (v2.3.1) → filtro de NCM em lista e EX TIPI (v2.3.2) → alíquota média e UF do fornecedor (v2.3.3) → saídas do SPED Fiscal no relatório e abertura sem terminal (v2.4.0).
+`fd423e3` sistema base → `fbaf8c3` instaladores → `ed6dab4` correção do cruzamento e relatório rápido → `d61c249` interface React (substitui NiceGUI) → `d224fba` telas SPED Fiscal / EFD-Contribuições → `2f6502c` relatório dinâmico (v2.2.0) → `822e00b` Bloco M, busca por fornecedor, interface ajustável (v2.3.0) → `f3f8e90` indexação a partir da pasta atual (v2.3.1) → filtro de NCM em lista e EX TIPI (v2.3.2) → alíquota média e UF do fornecedor (v2.3.3) → saídas do SPED Fiscal no relatório e abertura sem terminal (v2.4.0) → base de saídas em segundo plano e salvamento da tela sem fila (v2.4.1).

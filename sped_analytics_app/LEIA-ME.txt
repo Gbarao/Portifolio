@@ -53,6 +53,11 @@ AJUSTE À TELA
   - O botão de tela cheia (canto da tabela) amplia a tabela; Esc volta.
   - "Recolher indicadores" / "Recolher montagem" liberam espaço vertical (em notebooks já começam recolhidos).
 
+CORREÇÃO (v2.4.1)
+  - Telas que ficavam em "Carregando…" enquanto o programa fazia uma operação longa (montar a base de saídas,
+    reconsolidar, importar): o salvamento automático da tela não espera mais essas operações, e a base de saídas é
+    montada em segundo plano com barra de progresso. As outras telas continuam funcionando enquanto isso.
+
 SAÍDAS (v2.4.0) — Relatório dinâmico
   - Botão "Entradas | Saídas (SPED Fiscal)" no topo do relatório. Saídas = documentos de saída do SPED Fiscal (C100, C500,
     D100, D500, D700 com IND_OPER = 1; canceladas, denegadas e inutilizadas ficam fora), sem cruzamento com a EFD.

@@ -10,7 +10,7 @@ import { IndexBanner } from '../components/IndexBanner'
 import { MiniTable, tableRows, type MiniCol } from '../components/MiniTable'
 import { runExport as runExport2 } from '../lib/exporting'
 import { CollapseToggle, MaxButton, SidePanel, useCollapsed, useDragHeight, useMaximize } from '../components/layout'
-import { Badge, Button, Card, Dialog, Field, Input, Menu, MenuItem, MenuLabel, MenuSep, Popover, Segmented, Select, Switch, Tip, cx } from '../components/ui'
+import { Badge, Button, Card, Dialog, Field, Input, Menu, MenuItem, MenuLabel, MenuSep, Popover, Progress, Segmented, Select, Switch, Tip, cx } from '../components/ui'
 import { api, download } from '../lib/api'
 import { fmtComp, fmtInt } from '../lib/format'
 import { DEFAULT_REPORT, useApp } from '../lib/store'
@@ -67,8 +67,22 @@ export function ReportPage() {
   const rules = hasRules(state.rules) && !saidas ? state.rules : null
   const gf: GlobalFilters = saidas ? (rp.gfSaidas ?? {}) : state.gf
   const base = useMemo(() => ({ gf, rules, base: rp.base ?? 'entradas' }), [gf, rules, rp.base])
+  // base de saídas: montada em segundo plano; enquanto isso, barra de progresso (nenhuma consulta fica presa)
+  const [sst, setSst] = useState<{ ready: boolean; frac?: number; msg?: string; error?: string | null } | null>(null)
+  useEffect(() => {
+    if (!saidas) return
+    let alive = true, t = 0
+    const poll = () => api.get('/api/saidas/status').then((r) => {
+      if (!alive) return
+      setSst(r)
+      if (!r.ready && !r.error) t = window.setTimeout(poll, 800)
+    }).catch(() => { if (alive) t = window.setTimeout(poll, 2000) })
+    setSst(null); poll()
+    return () => { alive = false; window.clearTimeout(t) }
+  }, [saidas, dataVersion])
+  const saidasReady = !saidas || !!sst?.ready
   const [optSaidas, setOptSaidas] = useState<Options | null>(null)
-  useEffect(() => { if (saidas) api.get<Options>('/api/options?base=saidas').then(setOptSaidas).catch(() => {}) }, [saidas, dataVersion])
+  useEffect(() => { if (saidas && saidasReady) api.get<Options>('/api/options?base=saidas').then(setOptSaidas).catch(() => {}) }, [saidas, saidasReady, dataVersion])
   const setBase = (b: ReportBase, extra: Partial<ReportState> = {}) => {
     const r = { ...rp, ...extra }
     if (b === 'saidas') {
@@ -87,13 +101,14 @@ export function ReportPage() {
 
   // ---------------------------------------------------------------- consulta (atualização automática)
   const body = { ...base, rows: rp.rows, col: rp.col, metrics: rp.metrics, sort: rp.sort, limit: rp.limit, texto: rp.texto, having: rp.having }
-  const key = JSON.stringify({ body, dataVersion })
+  const key = JSON.stringify({ body, dataVersion, saidasReady })
   const [data, setData] = useState<ReportResp | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const gen = useRef(0)
   useEffect(() => {
     const g = ++gen.current
+    if (!saidasReady) { setData(null); setLoading(false); setError(null); return }
     setLoading(true); setError(null)
     const t = setTimeout(() => {
       api.post<ReportResp>('/api/report', body)
@@ -311,7 +326,7 @@ export function ReportPage() {
                   <Tip content="Saídas do SPED Fiscal (IND_OPER = 1; canceladas/denegadas/inutilizadas fora). Com C170: uma linha por item, rateada para fechar com o C190. Sem C170 (regra da NF-e/NFC-e própria): uma linha por C190/C590/D190/D590/D730, sem NCM. PIS/COFINS do C170 ou do documento, rateado. Alíquota média = imposto ÷ base, só das linhas que têm base.">
                     <span className="inline-flex items-center gap-1 text-info"><ShieldCheck className="h-3.5 w-3.5" />Saídas do SPED Fiscal, sem duplicidade</span>
                   </Tip>
-                  <SaidasConf />
+                  {saidasReady && <SaidasConf />}
                 </>) : (
                 <Tip content="O relatório lê a base consolidada: o valor e o ICMS/IPI vêm do SPED Fiscal; o PIS/COFINS da EFD-Contribuições já está atribuído a uma única linha. Créditos sem par no SPED Fiscal entram como 'Somente EFD' com valor contábil zero. Assim nenhum valor é contado duas vezes, e o Total é calculado direto da base.">
                   <span className="inline-flex items-center gap-1 text-ok"><ShieldCheck className="h-3.5 w-3.5" />Consolidado SPED Fiscal + EFD-Contribuições, sem duplicidade</span>
@@ -328,7 +343,18 @@ export function ReportPage() {
             <div className={cx('min-h-[200px] flex-1', mx.on && 'fixed inset-2 z-40 flex flex-col rounded-xl border bg-bg p-2 shadow-pop')}>
               {mx.on && <div className="flex items-center gap-2 px-1 pb-2 text-[13px] font-semibold">Relatório dinâmico<span className="font-normal text-muted">· {fmtInt(data?.rowCount ?? 0)} linha(s)</span><div className="flex-1" /><MaxButton on onClick={mx.toggle} size="icon-sm" /></div>}
               <div className={cx(mx.on ? 'min-h-0 flex-1' : 'h-full')}>
-              {!rp.metrics.length ? (
+              {!saidasReady ? (
+                <Card className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                  <div className="text-[14px] font-medium">{sst?.error ? 'Não foi possível montar a base de saídas' : 'Montando a base de saídas do SPED Fiscal…'}</div>
+                  {sst?.error ? <div className="max-w-lg text-[12.5px] text-bad">{sst.error}</div> : (
+                    <>
+                      <Progress value={Math.max(0.03, sst?.frac ?? 0)} className="h-2 w-[320px]" />
+                      <div className="text-[12.5px] text-muted">{sst?.msg || 'Iniciando…'} · {Math.round((sst?.frac ?? 0) * 100)}%</div>
+                      <div className="max-w-lg text-[12px] text-muted">Feito uma vez (e de novo só quando entram ou saem arquivos). As outras telas continuam funcionando enquanto isso.</div>
+                    </>
+                  )}
+                </Card>
+              ) : !rp.metrics.length ? (
                 <Card className="flex h-full items-center justify-center text-[13px] text-muted">Escolha ao menos um valor na área “Valores”.</Card>
               ) : (
                 <DataGrid columns={grid.columns} rows={grid.rows} totals={data?.totals} loading={loading} selectedId={selected?.id}
