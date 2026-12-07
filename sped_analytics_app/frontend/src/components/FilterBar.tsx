@@ -150,8 +150,11 @@ export function FilterBar() {
       <FilterButton icon={<Tag className="h-4 w-4" />} label="EX TIPI" count={gf.ex_tipis?.length ?? 0} summary={gf.ex_tipis?.join(', ')}>
         <MultiList options={options?.ex ?? []} value={gf.ex_tipis ?? []} onChange={(v) => upd({ ex_tipis: v })} />
       </FilterButton>
-      <FilterButton icon={<MapPin className="h-4 w-4" />} label="UF" count={gf.ufs_filial?.length ?? 0} summary={gf.ufs_filial?.join(', ')}>
+      <FilterButton icon={<MapPin className="h-4 w-4" />} label="UF filial" count={gf.ufs_filial?.length ?? 0} summary={gf.ufs_filial?.join(', ')}>
         <MultiList options={options?.uf ?? []} value={gf.ufs_filial ?? []} onChange={(v) => upd({ ufs_filial: v })} />
+      </FilterButton>
+      <FilterButton icon={<MapPin className="h-4 w-4" />} label="UF fornecedor" count={gf.ufs_fornecedor?.length ?? 0} summary={gf.ufs_fornecedor?.join(', ')}>
+        <MultiList options={options?.uf_forn ?? []} value={gf.ufs_fornecedor ?? []} onChange={(v) => upd({ ufs_fornecedor: v })} />
       </FilterButton>
 
       <FilterButton icon={<SlidersHorizontal className="h-4 w-4" />} label="Mais" count={textCount} summary={textCount ? `${textCount}` : undefined}>

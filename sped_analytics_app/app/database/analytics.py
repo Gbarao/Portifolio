@@ -17,6 +17,7 @@ from app.database.filter_builder import columns_used, where_clause
 # Dimensões de agrupamento: chave -> (rótulo, coluna-chave, expressão-descrição, coluna da descrição)
 DIMENSIONS: dict[str, tuple[str, str, str | None, str | None]] = {
     "filial": ("Unidade (filial)", "cnpj_filial", "max(nome_filial)", "nome_filial"),
+    "raiz_filial": ("Empresa (raiz CNPJ)", "raiz_cnpj_filial", "max(nome_filial)", "nome_filial"),
     "fornecedor": ("Fornecedor", "cnpj_cpf_fornecedor", "max(razao_social_fornecedor)", "razao_social_fornecedor"),
     "cfop": ("CFOP", "cfop", None, None),
     "item": ("Item (código)", "cod_item_unificado", "max(descr_item)", "descr_item"),
@@ -54,7 +55,7 @@ def dim_columns(dim: str) -> set[str]:
     return cols
 
 
-# Métricas: chave -> (rótulo, expressão agregada, tipo, colunas usadas)   tipo: money|qty|price|text|int
+# Métricas: chave -> (rótulo, expressão agregada, tipo, colunas usadas)   tipo: money|qty|price|pct|text|int
 # A mesma expressão vale para a fato e para as agregadas (soma de somas), exceto n_linhas e n_docs.
 METRICS: dict[str, tuple[str, str, str, set[str]]] = {
     "qtd": ("Qtd. Comprada", "sum(qtd)", "qty", {"qtd"}),
@@ -80,6 +81,20 @@ METRICS: dict[str, tuple[str, str, str, set[str]]] = {
     "vl_cofins": ("COFINS", "sum(vl_cofins)", "money", {"vl_cofins"}),
     "vl_trib_recuperaveis": ("Tributos Recuperáveis", "sum(vl_trib_recuperaveis)", "money", {"vl_trib_recuperaveis"}),
     "vl_custo_liquido": ("Custo Líquido de Entrada", "sum(vl_custo_liquido)", "money", {"vl_custo_liquido"}),
+    # Alíquotas médias efetivas (ponderadas): Σ imposto ÷ Σ base × 100. Não se soma nem se tira média simples das
+    # linhas; por isso valem para qualquer agrupamento e para o total.
+    "aliq_media_icms": ("Alíq. média ICMS (%)", "100.0 * sum(vl_icms) / nullif(sum(vl_bc_icms), 0)", "pct",
+                        {"vl_icms", "vl_bc_icms"}),
+    "aliq_media_icms_st": ("Alíq. média ICMS-ST (%)", "100.0 * sum(vl_icms_st) / nullif(sum(vl_bc_icms_st), 0)", "pct",
+                           {"vl_icms_st", "vl_bc_icms_st"}),
+    "aliq_media_ipi": ("Alíq. média IPI (%)", "100.0 * sum(vl_ipi) / nullif(sum(vl_bc_ipi), 0)", "pct",
+                       {"vl_ipi", "vl_bc_ipi"}),
+    "aliq_media_pis": ("Alíq. média PIS (%)", "100.0 * sum(vl_pis) / nullif(sum(vl_bc_pis), 0)", "pct",
+                       {"vl_pis", "vl_bc_pis"}),
+    "aliq_media_cofins": ("Alíq. média COFINS (%)", "100.0 * sum(vl_cofins) / nullif(sum(vl_bc_cofins), 0)", "pct",
+                          {"vl_cofins", "vl_bc_cofins"}),
+    "pct_recuperavel": ("Recuperáveis (% do valor contábil)", "100.0 * sum(vl_trib_recuperaveis) / nullif(sum(vl_contabil), 0)",
+                        "pct", {"vl_trib_recuperaveis", "vl_contabil"}),
     "n_linhas": ("Qtd. Linhas", "", "int", {"n_linhas"}),
     "n_docs": ("Qtd. Documentos (mais lento)", "count(DISTINCT doc_key)", "int", set()),
 }
@@ -95,7 +110,7 @@ def _metric_expr(k: str, source: str) -> str:
         expr = "count(*)" if source == FATO else "sum(n_linhas)"
     if typ == "money":
         return f"CAST(coalesce({expr}, 0) AS DOUBLE)"
-    if typ in ("qty", "price"):
+    if typ in ("qty", "price", "pct"):
         return f"CAST({expr} AS DOUBLE)"
     if typ == "int":
         return f"CAST(coalesce({expr}, 0) AS BIGINT)"
@@ -253,6 +268,7 @@ _OPTION_SPEC = {
     "item": ("cod_item_unificado", "max(descr_item)", {"descr_item"}),
     "ncm": ("cod_ncm", None, set()),
     "ex_tipi": ("ex_tipi", None, set()),
+    "uf_fornecedor": ("uf_fornecedor", None, set()),
 }
 
 

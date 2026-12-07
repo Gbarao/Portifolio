@@ -23,6 +23,7 @@ interface ReportResp {
 
 const SEP = '␟'
 const ADDITIVE_T = new Set(['money', 'qty', 'int'])
+const ALIQ = ['vl_contabil', 'aliq_media_icms', 'aliq_media_icms_st', 'aliq_media_ipi', 'aliq_media_pis', 'aliq_media_cofins', 'pct_recuperavel']
 const PRESETS: ReportLayout[] = [
   { nome: 'Unidade › Fornecedor › CFOP › Descrição do item (valores e tributos)', rows: ['filial', 'fornecedor', 'cfop', 'descr_item'], col: null,
     metrics: ['vl_contabil', 'vl_icms', 'vl_icms_st_fcp', 'vl_ipi', 'vl_pis', 'vl_cofins', 'vl_trib_recuperaveis', 'vl_custo_liquido'] },
@@ -31,6 +32,13 @@ const PRESETS: ReportLayout[] = [
   { nome: 'CFOP mês a mês (valor contábil)', rows: ['cfop'], col: 'competencia', metrics: ['vl_contabil'] },
   { nome: 'Unidade mês a mês (ICMS, PIS e COFINS)', rows: ['filial'], col: 'competencia', metrics: ['vl_icms', 'vl_pis', 'vl_cofins'] },
   { nome: 'Unidade › CST PIS (bases e créditos)', rows: ['filial', 'cst_pis'], col: null, metrics: ['vl_contabil', 'vl_bc_pis', 'vl_pis', 'vl_bc_cofins', 'vl_cofins'] },
+  { nome: 'Alíquota média › UF do fornecedor › Empresa', rows: ['uf_fornecedor', 'raiz_filial'], col: null, metrics: ALIQ },
+  { nome: 'Alíquota média › NCM', rows: ['ncm'], col: null, metrics: ALIQ },
+  { nome: 'Alíquota média › UF do fornecedor › NCM', rows: ['uf_fornecedor', 'ncm'], col: null, metrics: ALIQ },
+  { nome: 'Alíquota média › Empresa › NCM', rows: ['raiz_filial', 'ncm'], col: null, metrics: ALIQ },
+  { nome: 'Alíquota média › UF da filial › Unidade', rows: ['uf_filial', 'filial'], col: null, metrics: ALIQ },
+  { nome: 'Alíquota média ICMS por NCM × UF do fornecedor', rows: ['ncm'], col: 'uf_fornecedor', metrics: ['aliq_media_icms'] },
+  { nome: 'Alíquota média ICMS por Empresa × UF do fornecedor', rows: ['raiz_filial'], col: 'uf_fornecedor', metrics: ['aliq_media_icms'] },
   { nome: 'Fornecedor por status na EFD-Contribuições', rows: ['fornecedor'], col: 'status_efd', metrics: ['vl_contabil'] },
 ]
 const LIMITS = [50, 100, 500, 1000, 5000, 20000]

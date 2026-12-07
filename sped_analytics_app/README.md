@@ -240,7 +240,7 @@ pip install -r requirements-opcional.txt
 python -m pytest -q tests
 ```
 
-São 143 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_data.py`):
+São 146 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_data.py`):
 - `tests/test_pipeline.py` (18): detecção, duplicidade, retificadora, fechamento C170 = C190, rateio de frete,
   N1/N3/DOC, Exceção 2, 0175, filtros, auditoria, cobertura, exportação, snapshot, backup e remoção.
 - `tests/test_cruzamento.py` (22): cenários em que os dois arquivos **não** são espelhos. Numeração de itens
@@ -259,6 +259,8 @@ São 143 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_dat
   igual ao total da base e ao total devolvido, sem chave repetida (nenhum valor duplicado); PIS do relatório igual
   ao PIS bruto da EFD; colunas por competência somam a coluna total; ordenação, limite, texto, filtros por valor,
   API e exportação.
+- `tests/test_aliquota_media.py` (3): alíquota média efetiva (Σ imposto ÷ Σ base) por UF, empresa e NCM — igual na fato e em todas as
+  tabelas agregadas, igual ao total, filtro por UF do fornecedor, coluna por UF, filtro por valor e ordenação.
 - `tests/test_ncm_ex.py` (5): EX TIPI vindo do 0200 (vazio vira nulo), filtro de NCM exata/início/lista combinada, EX TIPI como
   dimensão e filtro com totais iguais aos da base, opções dos filtros e **migração da base sem reimportar** (esquema antigo → reconsolidada).
 - `tests/test_reindex.py` (2): base de versão anterior (sem linhas originais) com os TXT movidos e renomeados —

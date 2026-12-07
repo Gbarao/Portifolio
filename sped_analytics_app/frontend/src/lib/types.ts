@@ -38,7 +38,7 @@ export interface Meta {
 
 export type Opt = [string, string]
 export interface Options {
-  filial: Opt[]; fornecedor: Opt[]; cfop: Opt[]; item: Opt[]; uf: Opt[]; ncm: Opt[]; ex: Opt[]; competencias: string[]
+  filial: Opt[]; fornecedor: Opt[]; cfop: Opt[]; item: Opt[]; uf: Opt[]; ncm: Opt[]; ex: Opt[]; uf_forn: Opt[]; competencias: string[]
 }
 
 export interface Rule { id?: string; field: string; operator: string; value: any }
@@ -48,7 +48,7 @@ export interface GlobalFilters {
   comp_ini?: string; comp_fim?: string; competencias?: string[]
   filiais?: string[]; ufs_filial?: string[]; fornecedores?: string[]; raizes_fornecedor?: string[]
   busca_fornecedor?: string; cfops?: string[]; cfop_prefixo?: string; itens?: string[]
-  busca_item?: string; ncm_prefixo?: string; ncms?: string[]; ex_tipis?: string[]
+  busca_item?: string; ncm_prefixo?: string; ncms?: string[]; ex_tipis?: string[]; ufs_fornecedor?: string[]
 }
 
 export type Mode = 'arvore' | 'tabela' | 'mensal'

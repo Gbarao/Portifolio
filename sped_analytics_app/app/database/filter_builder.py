@@ -241,6 +241,7 @@ def global_filters_sql(gf: dict | None, params: list) -> str:
         in_list("left(competencia, 4)", gf.get("ano"))
     in_list("cnpj_filial", gf.get("filiais"))
     in_list("uf_filial", gf.get("ufs_filial"))
+    in_list("uf_fornecedor", gf.get("ufs_fornecedor"))
     in_list("raiz_cnpj_filial", gf.get("raizes_filial"))
     in_list("cnpj_cpf_fornecedor", gf.get("fornecedores"))
     in_list("raiz_cnpj_fornecedor", gf.get("raizes_fornecedor"))
@@ -289,7 +290,7 @@ def where_clause(gf: dict | None, rules: dict | None, params: list, extra: list[
 
 _GF_COLUMNS = {
     "competencias": "competencia", "comp_ini": "competencia", "comp_fim": "competencia", "ano": "competencia",
-    "filiais": "cnpj_filial", "ufs_filial": "uf_filial", "raizes_filial": "raiz_cnpj_filial",
+    "filiais": "cnpj_filial", "ufs_filial": "uf_filial", "ufs_fornecedor": "uf_fornecedor", "raizes_filial": "raiz_cnpj_filial",
     "fornecedores": "cnpj_cpf_fornecedor", "raizes_fornecedor": "raiz_cnpj_fornecedor", "cfops": "cfop",
     "itens": "cod_item_unificado", "ncms": "cod_ncm", "ex_tipis": "ex_tipi", "busca_fornecedor": "razao_social_fornecedor",
     "busca_item": "descr_item", "busca_filial": "nome_filial", "ncm_prefixo": "cod_ncm", "cfop_prefixo": "cfop",

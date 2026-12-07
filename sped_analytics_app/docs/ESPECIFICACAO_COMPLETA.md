@@ -57,7 +57,7 @@ app/exporter/excel_writer.py
 app/api/server.py           todos os endpoints
 app/web/                    interface compilada (index.html + assets)
 frontend/src/               código-fonte da interface
-tests/                      143 testes + gerador de dados sintéticos
+tests/                      146 testes + gerador de dados sintéticos
 instalar.bat/.sh, iniciar.bat/.sh, iniciar_demonstracao.bat, abrir_no_navegador.bat, LEIA-ME.txt, README.md
 ```
 
@@ -252,10 +252,10 @@ Uma linha por item de entrada. Colunas: competência, filial (CNPJ, nome, UF, ra
 
 `app/database/analytics.py` (dimensões, métricas, agregação em duas fases) e `filter_builder.py` (filtros).
 
-- **Dimensões:** Unidade (filial), Fornecedor, CFOP, Item (código), Descrição do item, Competência, Ano, UF filial, Raiz CNPJ fornecedor, UF fornecedor, NCM, EX TIPI (0200, campo EX_IPI), Tipo item, Item global (NCM|código), CST ICMS/PIS/Cofins, Natureza BC crédito, Conta contábil, Modelo do documento, Alíquota ICMS, Origem da linha, Status EFD, Nível de cruzamento.
-- **Métricas:** quantidade, unidade (ou "DIVERSAS"), preço médio, valor bruto, descontos, valor contábil, BC e valor de ICMS, BC e valor de ICMS-ST, ICMS-ST + FCP, BC e valor de IPI, CST/BC/valor de PIS e de Cofins, tributos recuperáveis, custo líquido, nº de linhas, nº de documentos (mais lento; lê a fato).
+- **Dimensões:** Unidade (filial), Fornecedor, CFOP, Item (código), Descrição do item, Competência, Ano, Empresa (raiz CNPJ filial), UF filial, Raiz CNPJ fornecedor, UF fornecedor, NCM, EX TIPI (0200, campo EX_IPI), Tipo item, Item global (NCM|código), CST ICMS/PIS/Cofins, Natureza BC crédito, Conta contábil, Modelo do documento, Alíquota ICMS, Origem da linha, Status EFD, Nível de cruzamento.
+- **Métricas:** quantidade, unidade (ou "DIVERSAS"), preço médio, valor bruto, descontos, valor contábil, BC e valor de ICMS, BC e valor de ICMS-ST, ICMS-ST + FCP, BC e valor de IPI, CST/BC/valor de PIS e de Cofins, tributos recuperáveis, custo líquido, nº de linhas, nº de documentos (mais lento; lê a fato); **alíquotas médias efetivas** (ICMS, ICMS-ST, IPI, PIS, Cofins = Σ imposto ÷ Σ base × 100) e % recuperável do valor contábil (tipo `pct`).
 - **Duas fases:** primeiro as N maiores chaves por valor, depois as métricas completas só para elas (evita agregar milhões de grupos para mostrar 5.000).
-- **Filtros globais** (aplicados na hora): período (de/até ou meses), filiais, UF filial, raiz filial, fornecedores, raiz fornecedor, busca por nome de fornecedor/item/filial, CFOP (lista e prefixo), itens, NCM (lista exata e/ou inícios, que se somam; 8 dígitos = exata, menos = começa com), EX TIPI.
+- **Filtros globais** (aplicados na hora): período (de/até ou meses), filiais, UF filial, raiz filial, **UF do fornecedor**, fornecedores, raiz fornecedor, busca por nome de fornecedor/item/filial, CFOP (lista e prefixo), itens, NCM (lista exata e/ou inícios, que se somam; 8 dígitos = exata, menos = começa com), EX TIPI.
 - **Regras sob demanda:** construtor E/OU com grupos aninhados, sobre qualquer coluna da fato (16 operadores: igual, diferente, maior/menor, entre, em lista, começa/termina/contém, vazio/preenchido…), com prévia do SQL e teste (linhas e valores).
 - **Filtros salvos** (tabela `sys_filtros_salvos`, espelho em `user_presets.json`), por categoria; **análises congeladas** (snapshots em Parquet somente leitura, com hash SHA-256 de integridade, verificação, exportação e restauração do contexto); **estado da sessão** salvo automaticamente (`sys_sessao`, versão de estado 3).
 
@@ -428,7 +428,7 @@ Estado único salvo automaticamente na API (600 ms após a última mudança) e r
 
 ---
 
-## 12. Testes (143) e desempenho
+## 12. Testes (146) e desempenho
 
 | Arquivo | Qtde | Cobre |
 |---|---|---|
@@ -438,6 +438,7 @@ Estado único salvo automaticamente na API (600 ms após a última mudança) e r
 | `test_raw.py` | 10 | linhas guardadas idênticas ao TXT, saídas e canceladas presentes, contexto do pai, unidade na EFD, filtros, paginação, exportação, indexação |
 | `test_report.py` | 64 | 60 combinações de dimensões sem duplicidade, ordenação, limite, texto, filtros por valor, exportação |
 | `test_blocom_fornecedor.py` | 12 | Bloco M (coerente e com divergências, leiaute antigo, sem Bloco M), busca por fornecedor |
+| `test_aliquota_media.py` | 3 | alíquota média efetiva por UF, empresa e NCM (fato = agregadas = total) |
 | `test_ncm_ex.py` | 5 | EX TIPI na fato, filtro de NCM (exata, início, lista), EX TIPI como dimensão/filtro, migração sem reimportar |
 | `test_reindex.py` | 2 | arquivos antigos movidos e renomeados: indexação pela pasta e reimportação |
 
@@ -491,4 +492,4 @@ Cuidados já aprendidos: scripts com multiprocessing `spawn` exigem o guard `if 
 
 ## 16. Histórico (commits na branch)
 
-`fd423e3` sistema base → `fbaf8c3` instaladores → `ed6dab4` correção do cruzamento e relatório rápido → `d61c249` interface React (substitui NiceGUI) → `d224fba` telas SPED Fiscal / EFD-Contribuições → `2f6502c` relatório dinâmico (v2.2.0) → `822e00b` Bloco M, busca por fornecedor, interface ajustável (v2.3.0) → `f3f8e90` indexação a partir da pasta atual (v2.3.1) → filtro de NCM em lista e EX TIPI (v2.3.2).
+`fd423e3` sistema base → `fbaf8c3` instaladores → `ed6dab4` correção do cruzamento e relatório rápido → `d61c249` interface React (substitui NiceGUI) → `d224fba` telas SPED Fiscal / EFD-Contribuições → `2f6502c` relatório dinâmico (v2.2.0) → `822e00b` Bloco M, busca por fornecedor, interface ajustável (v2.3.0) → `f3f8e90` indexação a partir da pasta atual (v2.3.1) → filtro de NCM em lista e EX TIPI (v2.3.2) → alíquota média e UF do fornecedor (v2.3.3).

@@ -51,6 +51,15 @@ AJUSTE À TELA
   - O botão de tela cheia (canto da tabela) amplia a tabela; Esc volta.
   - "Recolher indicadores" / "Recolher montagem" liberam espaço vertical (em notebooks já começam recolhidos).
 
+ALÍQUOTA MÉDIA (v2.3.3) — Relatório dinâmico
+  - Valores novos: Alíq. média ICMS, ICMS-ST, IPI, PIS, COFINS (%) e Recuperáveis (% do valor contábil). É a alíquota efetiva
+    ponderada: soma do imposto ÷ soma da base × 100 (não é a média simples das alíquotas das linhas). Vale para qualquer
+    agrupamento e para o Total.
+  - Campos novos: "Empresa (raiz CNPJ)" (Linhas/Colunas) e filtro "UF fornecedor" (o botão "UF" agora se chama "UF filial").
+  - Menu Modelos: "Alíquota média › UF do fornecedor › Empresa", "› UF da filial › Unidade", "› NCM", "› UF do fornecedor › NCM",
+    "› Empresa › NCM" e os cruzamentos de ICMS por NCM/Empresa × UF do fornecedor.
+  - Linhas de subtotal não mostram alíquota média (só o Total, calculado na base).
+
 FILTROS DE NCM E EX TIPI (v2.3.2)
   - Botão "NCM" nos filtros (Análise e Relatório dinâmico): marque NCMs na lista ou cole uma lista (uma por linha ou
     separadas por vírgula). 8 dígitos = NCM exata (aceita 2203.00.00); menos dígitos = "começa com" (ex.: 2203). Os critérios

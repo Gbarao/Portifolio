@@ -32,7 +32,7 @@ from app.exporter import excel_writer
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 EXPORT_DIR = config.DATA_DIR / "exports"
 UPLOAD_DIR = config.DATA_DIR / "uploads"
-APP_VERSION = "2.3.2"
+APP_VERSION = "2.3.3"
 STATE_VERSION = 3
 
 
@@ -42,7 +42,7 @@ STATE_VERSION = 3
 def _type_of(name: str, dtype: pl.DataType) -> str:
     if name in analytics.METRICS:
         t = analytics.METRICS[name][2]
-        return {"money": "money", "qty": "qty", "price": "price", "int": "int"}.get(t, "text")
+        return {"money": "money", "qty": "qty", "price": "price", "pct": "pct", "int": "int"}.get(t, "text")
     if name.startswith(("pct_", "aliq")):
         return "pct" if name.startswith("pct_") else "qty"
     if name.startswith("qtd"):
@@ -429,7 +429,7 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
     def options():
         out = {}
         for key, col in (("filial", "filial"), ("fornecedor", "fornecedor"), ("cfop", "cfop"), ("item", "item"),
-                         ("uf", "uf_filial"), ("ncm", "ncm"), ("ex", "ex_tipi")):
+                         ("uf", "uf_filial"), ("ncm", "ncm"), ("ex", "ex_tipi"), ("uf_forn", "uf_fornecedor")):
             try:
                 out[key] = [[r["v"], r["l"]] for r in analytics.distinct_values(db, col, limit=5000)]
             except Exception:  # noqa: BLE001

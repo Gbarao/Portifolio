@@ -3,6 +3,7 @@ import type { ColType } from './types'
 const money = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const qty = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 })
 const price = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+const pct = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const int = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
 const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 })
 
@@ -39,7 +40,7 @@ export function fmtCell(v: any, t: ColType, col?: string): string {
     case 'qty': return qty.format(Number(v))
     case 'price': return price.format(Number(v))
     case 'int': return int.format(Number(v))
-    case 'pct': return qty.format(Number(v)) + '%'
+    case 'pct': return pct.format(Number(v)) + '%'
     case 'date': return fmtDate(v)
     case 'bool': return v ? 'Sim' : 'Não'
     default:
