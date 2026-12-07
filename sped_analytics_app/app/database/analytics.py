@@ -12,6 +12,13 @@ import polars as pl
 
 from app import config
 from app.database.aggregates import FATO, pick_source
+
+SAIDAS = "fato_saidas"   # base de saídas do SPED Fiscal (app/database/saidas.py)
+BASES = ("entradas", "saidas")
+
+
+def _table(base: str) -> str:
+    return SAIDAS if base == "saidas" else FATO
 from app.database.filter_builder import columns_used, where_clause
 
 # Dimensões de agrupamento: chave -> (rótulo, coluna-chave, expressão-descrição, coluna da descrição)
@@ -81,18 +88,19 @@ METRICS: dict[str, tuple[str, str, str, set[str]]] = {
     "vl_cofins": ("COFINS", "sum(vl_cofins)", "money", {"vl_cofins"}),
     "vl_trib_recuperaveis": ("Tributos Recuperáveis", "sum(vl_trib_recuperaveis)", "money", {"vl_trib_recuperaveis"}),
     "vl_custo_liquido": ("Custo Líquido de Entrada", "sum(vl_custo_liquido)", "money", {"vl_custo_liquido"}),
-    # Alíquotas médias efetivas (ponderadas): Σ imposto ÷ Σ base × 100. Não se soma nem se tira média simples das
-    # linhas; por isso valem para qualquer agrupamento e para o total.
-    "aliq_media_icms": ("Alíq. média ICMS (%)", "100.0 * sum(vl_icms) / nullif(sum(vl_bc_icms), 0)", "pct",
-                        {"vl_icms", "vl_bc_icms"}),
-    "aliq_media_icms_st": ("Alíq. média ICMS-ST (%)", "100.0 * sum(vl_icms_st) / nullif(sum(vl_bc_icms_st), 0)", "pct",
-                           {"vl_icms_st", "vl_bc_icms_st"}),
-    "aliq_media_ipi": ("Alíq. média IPI (%)", "100.0 * sum(vl_ipi) / nullif(sum(vl_bc_ipi), 0)", "pct",
-                       {"vl_ipi", "vl_bc_ipi"}),
-    "aliq_media_pis": ("Alíq. média PIS (%)", "100.0 * sum(vl_pis) / nullif(sum(vl_bc_pis), 0)", "pct",
-                       {"vl_pis", "vl_bc_pis"}),
-    "aliq_media_cofins": ("Alíq. média COFINS (%)", "100.0 * sum(vl_cofins) / nullif(sum(vl_bc_cofins), 0)", "pct",
-                          {"vl_cofins", "vl_bc_cofins"}),
+    # Alíquotas médias efetivas (ponderadas): Σ imposto ÷ Σ base × 100, considerando só o imposto das linhas que têm a
+    # base correspondente (vl_*_cbc) — linha com imposto e sem base (ex.: nota sem C170) não infla a média.
+    # Não se soma nem se tira média simples das linhas; por isso valem para qualquer agrupamento e para o total.
+    "aliq_media_icms": ("Alíq. média ICMS (%)", "100.0 * sum(vl_icms_cbc) / nullif(sum(vl_bc_icms), 0)", "pct",
+                        {"vl_icms_cbc", "vl_bc_icms"}),
+    "aliq_media_icms_st": ("Alíq. média ICMS-ST (%)", "100.0 * sum(vl_icms_st_cbc) / nullif(sum(vl_bc_icms_st), 0)", "pct",
+                           {"vl_icms_st_cbc", "vl_bc_icms_st"}),
+    "aliq_media_ipi": ("Alíq. média IPI (%)", "100.0 * sum(vl_ipi_cbc) / nullif(sum(vl_bc_ipi), 0)", "pct",
+                       {"vl_ipi_cbc", "vl_bc_ipi"}),
+    "aliq_media_pis": ("Alíq. média PIS (%)", "100.0 * sum(vl_pis_cbc) / nullif(sum(vl_bc_pis), 0)", "pct",
+                       {"vl_pis_cbc", "vl_bc_pis"}),
+    "aliq_media_cofins": ("Alíq. média COFINS (%)", "100.0 * sum(vl_cofins_cbc) / nullif(sum(vl_bc_cofins), 0)", "pct",
+                          {"vl_cofins_cbc", "vl_bc_cofins"}),
     "pct_recuperavel": ("Recuperáveis (% do valor contábil)", "100.0 * sum(vl_trib_recuperaveis) / nullif(sum(vl_contabil), 0)",
                         "pct", {"vl_trib_recuperaveis", "vl_contabil"}),
     "n_linhas": ("Qtd. Linhas", "", "int", {"n_linhas"}),
@@ -107,7 +115,7 @@ DEFAULT_METRICS = ["qtd", "unid", "preco_medio", "vl_item", "vl_desc", "vl_conta
 def _metric_expr(k: str, source: str) -> str:
     _, expr, typ, _ = METRICS[k]
     if k == "n_linhas":
-        expr = "count(*)" if source == FATO else "sum(n_linhas)"
+        expr = "count(*)" if source in (FATO, SAIDAS) else "sum(n_linhas)"
     if typ == "money":
         return f"CAST(coalesce({expr}, 0) AS DOUBLE)"
     if typ in ("qty", "price", "pct"):
@@ -126,7 +134,9 @@ def _path_extra(path: list[tuple[str, Any]] | None) -> list[tuple[str, Any]]:
 
 
 def source_for(gf: dict | None, rules: dict | None, dims: list[str], metrics: list[str],
-               path: list[tuple[str, Any]] | None = None) -> str:
+               path: list[tuple[str, Any]] | None = None, base: str = "entradas") -> str:
+    if base == "saidas":
+        return SAIDAS   # sem tabelas agregadas: consulta direta (volume das saídas por linha analítica/item)
     fcols = columns_used(gf, rules)
     for d in list(dims) + [p[0] for p in (path or [])]:
         fcols |= dim_columns(d)
@@ -138,11 +148,11 @@ def source_for(gf: dict | None, rules: dict | None, dims: list[str], metrics: li
 
 def aggregate(db, gf: dict | None, rules: dict | None, dims: list[str], metrics: list[str] | None = None,
               path: list[tuple[str, Any]] | None = None, limit: int | None = config.UI_MAX_GRID_ROWS,
-              order_by: str = "vl_contabil", source: str | None = None) -> pl.DataFrame:
+              order_by: str = "vl_contabil", source: str | None = None, base: str = "entradas") -> pl.DataFrame:
     """Agrega pelas dimensões `dims` (várias = visão plana multinível), restrita pelo caminho de drill `path`.
     `source` força uma tabela específica (usado nos testes de equivalência)."""
     metrics = metrics or DEFAULT_METRICS
-    src = source or source_for(gf, rules, dims, metrics, path)
+    src = source or source_for(gf, rules, dims, metrics, path, base)
     params: list = []
     where = where_clause(gf, rules, params, _path_extra(path))
     sel, grp = [], []
@@ -156,7 +166,7 @@ def aggregate(db, gf: dict | None, rules: dict | None, dims: list[str], metrics:
     order = f'"{order_by}" DESC NULLS LAST' if order_by in metrics else "1"
     if not grp:
         return db.query(f"SELECT {msql} FROM {src} WHERE {where}", params)
-    if limit and order_by in metrics and (len(dims) > 1 or src == FATO):
+    if limit and order_by in metrics and (len(dims) > 1 or src in (FATO, SAIDAS)):
         # Duas fases: (1) só as N maiores chaves pela métrica de ordenação — passada leve;
         # (2) métricas completas (descrições, listas de CST...) apenas para essas chaves.
         gk = [f"g{i}" for i in range(len(grp))]
@@ -172,16 +182,17 @@ def aggregate(db, gf: dict | None, rules: dict | None, dims: list[str], metrics:
 
 
 def totals(db, gf: dict | None, rules: dict | None, metrics: list[str] | None = None,
-           path: list[tuple[str, Any]] | None = None) -> dict:
-    df = aggregate(db, gf, rules, [], metrics, path, limit=None)
+           path: list[tuple[str, Any]] | None = None, base: str = "entradas") -> dict:
+    df = aggregate(db, gf, rules, [], metrics, path, limit=None, base=base)
     return df.to_dicts()[0] if df.height else {}
 
 
-def count_documents(db, gf: dict | None, rules: dict | None, path: list[tuple[str, Any]] | None = None) -> int:
+def count_documents(db, gf: dict | None, rules: dict | None, path: list[tuple[str, Any]] | None = None,
+                    base: str = "entradas") -> int:
     """Quantidade de documentos distintos (lê a fato; executada à parte para não atrasar a grade)."""
     params: list = []
     where = where_clause(gf, rules, params, _path_extra(path))
-    return int(db.scalar(f"SELECT count(DISTINCT doc_key) FROM {FATO} WHERE {where}", params) or 0)
+    return int(db.scalar(f"SELECT count(DISTINCT doc_key) FROM {_table(base)} WHERE {where}", params) or 0)
 
 
 def monthly_pivot(db, gf: dict | None, rules: dict | None, dims: list[str], metric: str = "vl_contabil",
@@ -215,7 +226,7 @@ def monthly_pivot(db, gf: dict | None, rules: dict | None, dims: list[str], metr
 
 
 def documents(db, gf: dict | None, rules: dict | None, path: list[tuple[str, Any]] | None = None,
-              limit: int = config.UI_MAX_DRILL_ROWS) -> pl.DataFrame:
+              limit: int = config.UI_MAX_DRILL_ROWS, base: str = "entradas") -> pl.DataFrame:
     """Drill-down: notas fiscais/documentos que compõem a linha consolidada selecionada."""
     params: list = []
     where = where_clause(gf, rules, params, _path_extra(path))
@@ -234,27 +245,29 @@ def documents(db, gf: dict | None, rules: dict | None, path: list[tuple[str, Any
                CAST(sum(vl_cofins) AS DOUBLE) AS vl_cofins, max(status_efd) AS status_efd,
                string_agg(DISTINCT nivel_cruzamento_efd, ',') AS nivel_cruzamento_efd,
                string_agg(DISTINCT origem, ',') AS origem
-        FROM {FATO} WHERE {where}
+        FROM {_table(base)} WHERE {where}
         GROUP BY doc_key
         ORDER BY dt_e_s NULLS LAST, num_doc LIMIT {int(limit)}"""
     return db.query(sql, params)
 
 
 def lines(db, gf: dict | None, rules: dict | None, path: list[tuple[str, Any]] | None = None,
-          limit: int | None = config.UI_MAX_DRILL_ROWS, columns: list[str] | None = None) -> pl.DataFrame:
+          limit: int | None = config.UI_MAX_DRILL_ROWS, columns: list[str] | None = None,
+          base: str = "entradas") -> pl.DataFrame:
     """Linhas detalhadas da tabela fato (itens), para conferência e exportação."""
     params: list = []
     where = where_clause(gf, rules, params, _path_extra(path))
     cols = ", ".join(f'"{c}"' for c in columns) if columns else "* EXCLUDE (doc_key)"
     lim = f" LIMIT {int(limit)}" if limit else ""
-    return db.query(f"SELECT {cols} FROM {FATO} WHERE {where} ORDER BY competencia, cnpj_filial, dt_e_s, num_doc, "
+    return db.query(f"SELECT {cols} FROM {_table(base)} WHERE {where} ORDER BY competencia, cnpj_filial, dt_e_s, num_doc, "
                     f"num_item{lim}", params)
 
 
-def lines_sql(gf: dict | None, rules: dict | None, path: list[tuple[str, Any]] | None = None) -> tuple[str, list]:
+def lines_sql(gf: dict | None, rules: dict | None, path: list[tuple[str, Any]] | None = None,
+              base: str = "entradas") -> tuple[str, list]:
     params: list = []
     where = where_clause(gf, rules, params, _path_extra(path))
-    return (f"SELECT * EXCLUDE (doc_key) FROM {FATO} WHERE {where} "
+    return (f"SELECT * EXCLUDE (doc_key) FROM {_table(base)} WHERE {where} "
             f"ORDER BY competencia, cnpj_filial, dt_e_s, num_doc, num_item", params)
 
 
@@ -272,11 +285,11 @@ _OPTION_SPEC = {
 }
 
 
-def distinct_values(db, column: str, limit: int = 5000) -> list[dict]:
+def distinct_values(db, column: str, limit: int = 5000, base: str = "entradas") -> list[dict]:
     """Opções dos seletores dos filtros globais, ordenadas por relevância (valor contábil).
     Lê sempre a menor tabela agregada que contém a coluna."""
     key, label, extra = _OPTION_SPEC[column]
-    src = pick_source({key} | extra, {"vl_contabil"})
+    src = SAIDAS if base == "saidas" else pick_source({key} | extra, {"vl_contabil"})
     order = "v" if column == "competencia" else "t DESC NULLS LAST"
     rows = db.query(f"SELECT {key} AS v, {label or key} AS l, CAST(sum(vl_contabil) AS DOUBLE) AS t FROM {src} "
                     f"WHERE {key} IS NOT NULL GROUP BY {key} ORDER BY {order} LIMIT {int(limit)}")
@@ -307,7 +320,7 @@ def _num(v) -> float:
 
 def report(db, gf: dict | None, rules: dict | None, rows: list[str], col: str | None, metrics: list[str],
            sort: dict | None = None, limit: int | None = config.UI_MAX_GRID_ROWS, texto: str = "",
-           having: list[dict] | None = None) -> dict:
+           having: list[dict] | None = None, base: str = "entradas") -> dict:
     """Relatório dinâmico (linhas x coluna opcional x valores).
 
     Sem duplicidade por construção: cada linha da tabela fato (SPED Fiscal com o PIS/COFINS da EFD já atribuído
@@ -339,7 +352,7 @@ def report(db, gf: dict | None, rules: dict | None, rows: list[str], col: str | 
 
     used_metrics = list(dict.fromkeys(metrics + [h["metric"] for h in having] + ([sby] if sby in METRICS else [])))
     dims_all = rows + ([col] if col else [])
-    src = source_for(gf, rules, dims_all, used_metrics)
+    src = source_for(gf, rules, dims_all, used_metrics, base=base)
     params: list = []
     where = where_clause(gf, rules, params)
     if texto and texto.strip() and rows:

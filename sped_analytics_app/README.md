@@ -10,7 +10,7 @@ Requisito: Python 3.11 ou superior (testado com 3.13).
 
 | Sistema | Instalar (uma vez) | Abrir |
 |---|---|---|
-| Windows | `instalar.bat` | `iniciar.bat` (ou `iniciar_demonstracao.bat` / `abrir_no_navegador.bat`) |
+| Windows | `instalar.bat` | atalho **Consolidacao Fiscal SPED** na Área de Trabalho (criado pelo instalador; abre sem terminal) ou `iniciar.bat` (também sem terminal quando a janela nativa está instalada); `iniciar_demonstracao.bat` / `abrir_no_navegador.bat` |
 | macOS/Linux | `./instalar.sh` | `./iniciar.sh` |
 
 Os instaladores criam o ambiente isolado `.venv`, instalam `requirements.txt` (versões testadas) e tentam
@@ -151,8 +151,15 @@ Interface ajustável à tela:
    - hierarquia reordenável, escolha de colunas, ordenação por qualquer coluna, colunas redimensionáveis;
    - clique em qualquer linha abre o painel de **notas fiscais** (com chave de 44 dígitos), redimensionável;
    - exportação do resumo, dos itens detalhados (Excel, CSV, Parquet) e das notas; congelamento de snapshots.
-2. **Relatório dinâmico**: monte o relatório livremente, sempre sobre o **consolidado SPED Fiscal +
-   EFD-Contribuições** (a mesma base da Análise, em que cada valor é contado uma única vez):
+2. **Relatório dinâmico**: monte o relatório livremente sobre as **Entradas** (consolidado SPED Fiscal +
+   EFD-Contribuições — a mesma base da Análise, em que cada valor é contado uma única vez) ou sobre as **Saídas
+   (SPED Fiscal)**:
+   - Saídas: C100, C500, D100, D500, D700 com `IND_OPER = 1` (canceladas/denegadas/inutilizadas fora), montadas das
+     linhas originais já guardadas (sem reimportar). Com C170: uma linha por item, valores do C170 e rateio do C190
+     para o valor contábil; sem C170 (regra da NF-e/NFC-e de emissão própria): uma linha por analítico, sem NCM.
+     PIS/COFINS do C170 ou do documento (rateado). Conferência nota a nota com os analíticos do arquivo (selo
+     "confere com o C190" ou lista das notas com diferença, exportável). Fornecedor → Destinatário. Filtros próprios.
+   - Alíquota média efetiva (ICMS, ICMS-ST, IPI, PIS, COFINS) = Σ imposto ÷ Σ base, só das linhas com base;
    - arraste os campos para **Linhas** (ex.: Unidade, Fornecedor, CFOP, Descrição do item), **Colunas**
      (opcional, ex.: Competência — uma coluna por mês, com total) e **Valores** (Valor contábil, ICMS, ICMS-ST +
      FCP, IPI, PIS, COFINS, recuperáveis, custo líquido, quantidades…); incluir, retirar ou reordenar um campo
@@ -240,7 +247,7 @@ pip install -r requirements-opcional.txt
 python -m pytest -q tests
 ```
 
-São 146 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_data.py`):
+São 154 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_data.py`):
 - `tests/test_pipeline.py` (18): detecção, duplicidade, retificadora, fechamento C170 = C190, rateio de frete,
   N1/N3/DOC, Exceção 2, 0175, filtros, auditoria, cobertura, exportação, snapshot, backup e remoção.
 - `tests/test_cruzamento.py` (22): cenários em que os dois arquivos **não** são espelhos. Numeração de itens
@@ -259,6 +266,11 @@ São 146 testes sobre arquivos sintéticos no leiaute oficial (`tests/sample_dat
   igual ao total da base e ao total devolvido, sem chave repetida (nenhum valor duplicado); PIS do relatório igual
   ao PIS bruto da EFD; colunas por competência somam a coluna total; ordenação, limite, texto, filtros por valor,
   API e exportação.
+- `tests/test_saidas.py` (6): base de saídas (valor por nota = VL_DOC, só saídas, NCM só com C170, valores do C170
+  iguais ao arquivo), PIS/COFINS do documento rateado, alíquota média por UF do destinatário, API sem afetar as entradas,
+  reconstrução quando os arquivos mudam e conferência com o C190 (inclusive arquivo com C170 que não fecha).
+- `tests/test_janela.py` (2): abertura sem terminal (como o `pythonw.exe`) com saída no `data/logs/app.log` e aviso
+  quando o programa já está aberto.
 - `tests/test_aliquota_media.py` (3): alíquota média efetiva (Σ imposto ÷ Σ base) por UF, empresa e NCM — igual na fato e em todas as
   tabelas agregadas, igual ao total, filtro por UF do fornecedor, coluna por UF, filtro por valor e ordenação.
 - `tests/test_ncm_ex.py` (5): EX TIPI vindo do 0200 (vazio vira nulo), filtro de NCM exata/início/lista combinada, EX TIPI como

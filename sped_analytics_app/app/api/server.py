@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import config
-from app.database import analytics, audit, bloco_m, fornecedor, raw_view, snapshots
+from app.database import analytics, audit, bloco_m, fornecedor, raw_view, saidas, snapshots
 from app.database import filter_builder as fb
 from app.database.aggregates import FATO
 from app.database.engine import SpedDatabase, get_db
@@ -32,7 +32,7 @@ from app.exporter import excel_writer
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 EXPORT_DIR = config.DATA_DIR / "exports"
 UPLOAD_DIR = config.DATA_DIR / "uploads"
-APP_VERSION = "2.3.3"
+APP_VERSION = "2.4.0"
 STATE_VERSION = 3
 
 
@@ -191,6 +191,33 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
     api = FastAPI(title="Consolidação Fiscal SPED", docs_url=None, redoc_url=None, openapi_url=None)
     api.state.db = db
     api.state.native = native
+
+    def _base(q: dict) -> str:
+        """'entradas' (consolidado) ou 'saidas' (SPED Fiscal); a base de saídas é montada/atualizada sob demanda."""
+        b = q.get("base") if q.get("base") in analytics.BASES else "entradas"
+        if b == "saidas":
+            saidas.ensure(db)
+        return b
+
+    @api.get("/api/saidas/status")
+    def saidas_status():
+        return _json({**saidas.status(db), **saidas.ensure(db)})
+
+    @api.get("/api/saidas/conferencia")
+    def saidas_conf():
+        r = saidas.conferencia(db)
+        return _json({"resumo": payload(r["resumo"]), "docs": payload(r["docs"]), "divergentes": r["divergentes"],
+                      "notas": r["notas"], **saidas.status(db)})
+
+    @api.post("/api/export/saidas-conferencia")
+    def export_saidas_conf():
+        r = saidas.conferencia(db, limit=excel_writer.EXCEL_MAX_ROWS)
+        p = _export_name("conferencia_saidas_sped", "xlsx")
+        excel_writer.export_frames_excel(p, {"Resumo": r["resumo"], "Notas com diferenca": r["docs"]},
+                                         {"Conferência": "Soma das linhas da visão de saídas x registros analíticos do "
+                                                         "SPED Fiscal (C190/C590/D190/D590/D730), nota a nota",
+                                          "Notas": str(r["notas"]), "Notas com diferença": str(r["divergentes"])})
+        return _export_result(p)
 
     @api.exception_handler(fb.FilterError)
     def _filter_error(_req, exc: fb.FilterError):
@@ -426,12 +453,13 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
         return {"ok": True}
 
     @api.get("/api/options")
-    def options():
+    def options(base: str = "entradas"):
+        b = _base({"base": base})
         out = {}
         for key, col in (("filial", "filial"), ("fornecedor", "fornecedor"), ("cfop", "cfop"), ("item", "item"),
                          ("uf", "uf_filial"), ("ncm", "ncm"), ("ex", "ex_tipi"), ("uf_forn", "uf_fornecedor")):
             try:
-                out[key] = [[r["v"], r["l"]] for r in analytics.distinct_values(db, col, limit=5000)]
+                out[key] = [[r["v"], r["l"]] for r in analytics.distinct_values(db, col, limit=5000, base=b)]
             except Exception:  # noqa: BLE001
                 out[key] = []
         out["competencias"] = db.competencias()
@@ -458,9 +486,10 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
     def totals(q: dict = Body(...)):
         t0 = time.perf_counter()
         metrics = _metrics(q.get("metrics"))
-        tot = analytics.totals(db, q.get("gf") or {}, q.get("rules"), metrics, _path(q.get("path")))
+        b = _base(q)
+        tot = analytics.totals(db, q.get("gf") or {}, q.get("rules"), metrics, _path(q.get("path")), base=b)
         return _json({"totals": {k: _clean(v) for k, v in tot.items()},
-                      "source": analytics.source_for(q.get("gf") or {}, q.get("rules"), [], metrics),
+                      "source": analytics.source_for(q.get("gf") or {}, q.get("rules"), [], metrics, base=b),
                       "ms": round((time.perf_counter() - t0) * 1000)})
 
     # ---------------------------------------------------------------- relatório dinâmico
@@ -469,7 +498,7 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
             return analytics.report(db, q.get("gf") or {}, q.get("rules"), _dims(q.get("rows")),
                                     q.get("col") if q.get("col") in analytics.DIMENSIONS else None,
                                     list(q.get("metrics") or []), q.get("sort"), limit, q.get("texto") or "",
-                                    q.get("having") or [])
+                                    q.get("having") or [], base=_base(q))
         except analytics.ReportError as e:
             raise HTTPException(400, str(e))
 
@@ -515,6 +544,9 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
             df = pl.concat([df, pl.DataFrame([tot], schema=df.schema, strict=False)], how="vertical_relaxed")
         labels = _report_labels(r, rows)
         info = _context({**q, "hierarchy": rows})
+        info["Base"] = ("Saídas do SPED Fiscal (C100/C500/D100/D500/D700 com IND_OPER = 1; valores do C170 ou do registro "
+                        "analítico; PIS/COFINS do C170 ou do documento, rateado)" if q.get("base") == "saidas"
+                        else "Entradas — consolidado SPED Fiscal + EFD-Contribuições")
         info["Linhas"] = " › ".join(analytics.DIMENSIONS[d][0] for d in rows) or "(nenhuma)"
         info["Colunas"] = analytics.DIMENSIONS[q["col"]][0] if q.get("col") in analytics.DIMENSIONS else "(nenhuma)"
         info["Valores"] = ", ".join(analytics.METRICS[m][0] for m in r["metrics"])
@@ -535,7 +567,7 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
 
     @api.post("/api/count-docs")
     def count_docs(q: dict = Body(...)):
-        return {"n": analytics.count_documents(db, q.get("gf") or {}, q.get("rules"), _path(q.get("path")))}
+        return {"n": analytics.count_documents(db, q.get("gf") or {}, q.get("rules"), _path(q.get("path")), base=_base(q))}
 
     @api.post("/api/pivot")
     def pivot(q: dict = Body(...)):
@@ -556,7 +588,7 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
     def documents(q: dict = Body(...)):
         t0 = time.perf_counter()
         df = analytics.documents(db, q.get("gf") or {}, q.get("rules"), _path(q.get("path")),
-                                 limit=int(q.get("limit") or config.UI_MAX_DRILL_ROWS))
+                                 limit=int(q.get("limit") or config.UI_MAX_DRILL_ROWS), base=_base(q))
         out = payload(df)
         out["ms"] = round((time.perf_counter() - t0) * 1000)
         return _json(out)
@@ -564,7 +596,7 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
     @api.post("/api/lines")
     def lines(q: dict = Body(...)):
         df = analytics.lines(db, q.get("gf") or {}, q.get("rules"), _path(q.get("path")),
-                             limit=int(q.get("limit") or 2000))
+                             limit=int(q.get("limit") or 2000), base=_base(q))
         return _json(payload(df))
 
     # ---------------------------------------------------------------- exportação
@@ -587,8 +619,9 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
     @api.post("/api/export/lines")
     def export_lines(q: dict = Body(...)):
         fmt = q.get("fmt") if q.get("fmt") in ("xlsx", "csv", "parquet") else "xlsx"
-        sql, params = analytics.lines_sql(q.get("gf") or {}, q.get("rules"), _path(q.get("path")))
-        p = _export_name("itens_detalhados", fmt)
+        b = _base(q)
+        sql, params = analytics.lines_sql(q.get("gf") or {}, q.get("rules"), _path(q.get("path")), base=b)
+        p = _export_name("itens_saidas" if b == "saidas" else "itens_detalhados", fmt)
         n = None
         if fmt == "xlsx":
             _, n = excel_writer.export_query_excel(db, sql, params, p, "Itens", info=_context(q))
@@ -600,9 +633,10 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
 
     @api.post("/api/export/documents")
     def export_documents(q: dict = Body(...)):
+        b = _base(q)
         df = analytics.documents(db, q.get("gf") or {}, q.get("rules"), _path(q.get("path")),
-                                 limit=excel_writer.EXCEL_MAX_ROWS)
-        p = _export_name("notas_fiscais", "xlsx")
+                                 limit=excel_writer.EXCEL_MAX_ROWS, base=b)
+        p = _export_name("notas_fiscais_saidas" if b == "saidas" else "notas_fiscais", "xlsx")
         excel_writer.export_frames_excel(p, {"Notas": df}, _context(q))
         return _export_result(p, df.height)
 

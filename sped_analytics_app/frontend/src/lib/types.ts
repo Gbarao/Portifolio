@@ -60,12 +60,15 @@ export type Tributo = 'PIS' | 'COFINS'
 export interface BlocoMState { empresas: string[]; comp_ini?: string; comp_fim?: string; tab: string; tributo: Tributo }
 
 export interface Having { metric: string; op: string; value: string }
-export interface ReportLayout { nome: string; rows: string[]; col: string | null; metrics: string[] }
+export type ReportBase = 'entradas' | 'saidas'
+export interface ReportLayout { nome: string; rows: string[]; col: string | null; metrics: string[]; base?: ReportBase }
 export interface ReportState {
   rows: string[]; col: string | null; metrics: string[]
   sort: { by: string; dir: 'asc' | 'desc' }
   limit: number; texto: string; having: Having[]; subtotais: boolean
   layouts: ReportLayout[]
+  base?: ReportBase
+  gfSaidas?: GlobalFilters
 }
 export type RawTipo = 'ICMS_IPI' | 'CONTRIB'
 

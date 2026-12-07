@@ -8,7 +8,9 @@ REQUISITO
 WINDOWS
   1. Extraia o .zip em uma pasta (ex.: C:\ConsolidacaoSPED). Não execute de dentro do .zip.
   2. Dê dois cliques em  instalar.bat           (uma única vez; requer internet só nesta etapa)
-  3. Dê dois cliques em  iniciar.bat            (abre o programa)
+  3. Abra pelo atalho "Consolidacao Fiscal SPED" criado na Área de Trabalho (ou por iniciar.bat).
+     Abre só a janela do programa, sem terminal; enquanto prepara a base aparece "Abrindo…". Para fechar, feche a
+     janela. Mensagens técnicas ficam em data\logs\app.log.
      Alternativas:
        iniciar_demonstracao.bat  -> gera arquivos SPED de exemplo e abre o programa com eles
        abrir_no_navegador.bat    -> abre no navegador (use se a janela nativa não abrir)
@@ -51,6 +53,21 @@ AJUSTE À TELA
   - O botão de tela cheia (canto da tabela) amplia a tabela; Esc volta.
   - "Recolher indicadores" / "Recolher montagem" liberam espaço vertical (em notebooks já começam recolhidos).
 
+SAÍDAS (v2.4.0) — Relatório dinâmico
+  - Botão "Entradas | Saídas (SPED Fiscal)" no topo do relatório. Saídas = documentos de saída do SPED Fiscal (C100, C500,
+    D100, D500, D700 com IND_OPER = 1; canceladas, denegadas e inutilizadas ficam fora), sem cruzamento com a EFD.
+  - Nota com itens (C170): uma linha por item, com os valores exatamente como no C170 (base, ICMS, ST, IPI, PIS, COFINS);
+    frete/seguro/outras despesas do cabeçalho entram no valor contábil pelo rateio do C190, para fechar com ele.
+    Nota sem itens (ex.: NFC-e): uma linha por registro analítico (C190...), sem NCM.
+  - Selo "confere com o C190": soma das linhas x registros analíticos do próprio arquivo, nota a nota. Se algum C170 não
+    fechar com o C190 no arquivo, aparece "N nota(s) com diferença" — clique para ver a lista e exportar.
+  - "Fornecedor" vira "Destinatário" e "UF fornecedor" vira "UF destinatário". NFC-e sem participante aparece como
+    "SEM PARTICIPANTE (CONSUMIDOR FINAL)", sem UF.
+  - Modelos prontos: "Saídas · Alíquota média › UF do destinatário › Empresa", "› UF do destinatário › CFOP",
+    "› Empresa › NCM" e "Saídas · ICMS por Empresa × UF do destinatário". Os filtros das saídas são separados dos das entradas.
+  - Usa as linhas originais já guardadas: não precisa reimportar. Arquivos antigos sem linhas guardadas: use o aviso
+    "Indicar a pasta dos arquivos" que aparece na tela.
+
 ALÍQUOTA MÉDIA (v2.3.3) — Relatório dinâmico
   - Valores novos: Alíq. média ICMS, ICMS-ST, IPI, PIS, COFINS (%) e Recuperáveis (% do valor contábil). É a alíquota efetiva
     ponderada: soma do imposto ÷ soma da base × 100 (não é a média simples das alíquotas das linhas). Vale para qualquer
@@ -59,6 +76,8 @@ ALÍQUOTA MÉDIA (v2.3.3) — Relatório dinâmico
   - Menu Modelos: "Alíquota média › UF do fornecedor › Empresa", "› UF da filial › Unidade", "› NCM", "› UF do fornecedor › NCM",
     "› Empresa › NCM" e os cruzamentos de ICMS por NCM/Empresa × UF do fornecedor.
   - Linhas de subtotal não mostram alíquota média (só o Total, calculado na base).
+  - Desde a v2.4.0 a alíquota média considera só o imposto das linhas que têm a base correspondente (antes, linhas com
+    IPI ou ICMS-ST sem base podiam elevar a média).
 
 FILTROS DE NCM E EX TIPI (v2.3.2)
   - Botão "NCM" nos filtros (Análise e Relatório dinâmico): marque NCMs na lista ou cole uma lista (uma por linha ou

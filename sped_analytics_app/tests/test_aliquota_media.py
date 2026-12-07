@@ -25,7 +25,7 @@ def env(tmp_path_factory):
 
 
 def expected(db, group_sql, where="TRUE"):
-    cols = ", ".join(f"100.0 * sum({v}) / nullif(sum({b}), 0) AS {k}" for k, (v, b) in PAIRS.items())
+    cols = ", ".join(f"100.0 * sum(CASE WHEN {b} > 0 THEN {v} ELSE 0 END) / nullif(sum({b}), 0) AS {k}" for k, (v, b) in PAIRS.items())
     rows = db.query(f"SELECT {group_sql} AS g, {cols} FROM {FATO} WHERE {where} GROUP BY 1").to_dicts()
     return {r["g"]: r for r in rows}
 

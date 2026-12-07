@@ -34,7 +34,7 @@ def test_ex_tipi_na_fato_vem_do_0200(env):
     assert got == {"P1": None, "P2": "001"}
     # vazio no arquivo vira nulo (nunca texto vazio)
     assert db.scalar("SELECT count(*) FROM fato_entradas_consolidadas WHERE ex_tipi = ''") == 0
-    assert aggregates.FATO_VERSION == "4"
+    assert int(aggregates.FATO_VERSION) >= 4
 
 
 def test_ncm_lista_exata_e_inicio(env):

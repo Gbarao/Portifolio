@@ -19,6 +19,11 @@ if not exist ".venv\Scripts\python.exe" (
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt || (echo [ERRO] Falha ao instalar dependencias & pause & exit /b 1)
 echo Instalando janela nativa (opcional)...
 ".venv\Scripts\python.exe" -m pip install pywebview || echo [AVISO] pywebview nao instalado: a interface abrira no navegador.
+".venv\Scripts\python.exe" -c "import webview" >nul 2>nul
+if not errorlevel 1 (
+  echo Criando atalho "Consolidacao Fiscal SPED" na Area de Trabalho ^(abre sem terminal^)...
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$w=New-Object -ComObject WScript.Shell; $d=[Environment]::GetFolderPath('Desktop'); $s=$w.CreateShortcut((Join-Path $d 'Consolidacao Fiscal SPED.lnk')); $s.TargetPath=(Join-Path '%~dp0' '.venv\Scripts\pythonw.exe'); $s.Arguments='-m app.main'; $s.WorkingDirectory='%~dp0'; $s.Description='Consolidacao Fiscal SPED'; $s.Save()" || echo [AVISO] Nao foi possivel criar o atalho; use iniciar.bat.
+)
 echo.
-echo Instalacao concluida. Execute iniciar.bat para abrir o programa.
+echo Instalacao concluida. Abra pelo atalho "Consolidacao Fiscal SPED" na Area de Trabalho ou por iniciar.bat.
 pause

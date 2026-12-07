@@ -6,12 +6,15 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { DataGrid, type GridCol, type GridRow } from '../components/DataGrid'
 import { FilterBar } from '../components/FilterBar'
+import { IndexBanner } from '../components/IndexBanner'
+import { MiniTable, tableRows, type MiniCol } from '../components/MiniTable'
+import { runExport as runExport2 } from '../lib/exporting'
 import { CollapseToggle, MaxButton, SidePanel, useCollapsed, useDragHeight, useMaximize } from '../components/layout'
-import { Badge, Button, Card, Dialog, Field, Input, Menu, MenuItem, MenuLabel, MenuSep, Popover, Select, Switch, Tip, cx } from '../components/ui'
+import { Badge, Button, Card, Dialog, Field, Input, Menu, MenuItem, MenuLabel, MenuSep, Popover, Segmented, Select, Switch, Tip, cx } from '../components/ui'
 import { api, download } from '../lib/api'
 import { fmtComp, fmtInt } from '../lib/format'
 import { DEFAULT_REPORT, useApp } from '../lib/store'
-import type { ColType, Having, ReportLayout, ReportState } from '../lib/types'
+import type { ColType, GlobalFilters, Having, Options, ReportBase, ReportLayout, ReportState } from '../lib/types'
 import { DimCell, DocsPanel, RulesChip, codeLabel, hasRules, type PathItem } from './AnalysisPage'
 
 interface ReportResp {
@@ -24,7 +27,16 @@ interface ReportResp {
 const SEP = '␟'
 const ADDITIVE_T = new Set(['money', 'qty', 'int'])
 const ALIQ = ['vl_contabil', 'aliq_media_icms', 'aliq_media_icms_st', 'aliq_media_ipi', 'aliq_media_pis', 'aliq_media_cofins', 'pct_recuperavel']
+const ALIQ_S = ['vl_contabil', 'vl_bc_icms', 'vl_icms', 'aliq_media_icms', 'vl_icms_st_fcp', 'aliq_media_icms_st', 'vl_ipi', 'aliq_media_ipi']
+// Campos que só existem nas entradas (cruzamento com a EFD-Contribuições, créditos)
+const SO_ENTRADAS_DIM = new Set(['status_efd', 'nivel', 'nat_bc_cred'])
+const SO_ENTRADAS_MET = new Set(['vl_trib_recuperaveis', 'vl_custo_liquido', 'pct_recuperavel'])
+const LABEL_SAIDAS: Record<string, string> = { fornecedor: 'Destinatário', raiz_fornecedor: 'Raiz CNPJ destinatário', uf_fornecedor: 'UF destinatário' }
 const PRESETS: ReportLayout[] = [
+  { nome: 'Saídas · Alíquota média › UF do destinatário › Empresa', base: 'saidas', rows: ['uf_fornecedor', 'raiz_filial'], col: null, metrics: ALIQ_S },
+  { nome: 'Saídas · Alíquota média › UF do destinatário › CFOP', base: 'saidas', rows: ['uf_fornecedor', 'cfop'], col: null, metrics: ALIQ_S },
+  { nome: 'Saídas · Alíquota média › Empresa › NCM (notas com itens)', base: 'saidas', rows: ['raiz_filial', 'ncm'], col: null, metrics: ALIQ_S },
+  { nome: 'Saídas · ICMS por Empresa × UF do destinatário', base: 'saidas', rows: ['raiz_filial'], col: 'uf_fornecedor', metrics: ['aliq_media_icms'] },
   { nome: 'Unidade › Fornecedor › CFOP › Descrição do item (valores e tributos)', rows: ['filial', 'fornecedor', 'cfop', 'descr_item'], col: null,
     metrics: ['vl_contabil', 'vl_icms', 'vl_icms_st_fcp', 'vl_ipi', 'vl_pis', 'vl_cofins', 'vl_trib_recuperaveis', 'vl_custo_liquido'] },
   { nome: 'Fornecedor › Descrição do item (quantidade e preço médio)', rows: ['fornecedor', 'descr_item'], col: null,
@@ -47,11 +59,25 @@ const HAVING_OPS: Record<string, string> = { '>': 'maior que', '>=': 'maior ou i
 type Drag = { kind: 'dim' | 'metric'; key: string; from?: 'rows' | 'col' | 'metrics'; index?: number }
 
 export function ReportPage() {
-  const { state, set, meta, dataVersion, dimLabel, metricLabel } = useApp()
+  const { state, set, meta, dataVersion, dimLabel: dimLabel0, metricLabel } = useApp()
   const rp: ReportState = state.report ?? DEFAULT_REPORT
   const upd = (p: Partial<ReportState>) => set((s) => ({ report: { ...s.report, ...p } }))
-  const rules = hasRules(state.rules) ? state.rules : null
-  const base = useMemo(() => ({ gf: state.gf, rules }), [state.gf, rules])
+  const saidas = rp.base === 'saidas'
+  const dimLabel = (k: string) => (saidas && LABEL_SAIDAS[k]) || dimLabel0(k)
+  const rules = hasRules(state.rules) && !saidas ? state.rules : null
+  const gf: GlobalFilters = saidas ? (rp.gfSaidas ?? {}) : state.gf
+  const base = useMemo(() => ({ gf, rules, base: rp.base ?? 'entradas' }), [gf, rules, rp.base])
+  const [optSaidas, setOptSaidas] = useState<Options | null>(null)
+  useEffect(() => { if (saidas) api.get<Options>('/api/options?base=saidas').then(setOptSaidas).catch(() => {}) }, [saidas, dataVersion])
+  const setBase = (b: ReportBase, extra: Partial<ReportState> = {}) => {
+    const r = { ...rp, ...extra }
+    if (b === 'saidas') {
+      const metrics = r.metrics.filter((m) => !SO_ENTRADAS_MET.has(m))
+      upd({ ...extra, base: b, rows: r.rows.filter((d) => !SO_ENTRADAS_DIM.has(d)), col: r.col && SO_ENTRADAS_DIM.has(r.col) ? null : r.col,
+        metrics: metrics.length ? metrics : ALIQ_S, sort: SO_ENTRADAS_MET.has(r.sort.by) || SO_ENTRADAS_DIM.has(r.sort.by) ? { by: 'vl_contabil', dir: 'desc' } : r.sort,
+        having: r.having.filter((h) => !SO_ENTRADAS_MET.has(h.metric)) })
+    } else upd({ ...extra, base: b })
+  }
   const metricDefs = useMemo(() => Object.fromEntries(meta.metrics.map((m) => [m.key, m])), [meta])
 
   // texto com debounce
@@ -181,12 +207,17 @@ export function ReportPage() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-3 tall:gap-3 tall:p-5">
       <div className="flex flex-wrap items-center gap-2">
-        <FilterBar />
+        <Tip content="Entradas: consolidado SPED Fiscal + EFD-Contribuições. Saídas: documentos de saída do SPED Fiscal (C100, C500, D100, D500, D700) — ICMS, ST, FCP e IPI do C170 ou do C190; NCM só nas notas que têm itens (C170).">
+          <div><Segmented value={rp.base ?? 'entradas'} onChange={(b) => setBase(b)} options={[{ value: 'entradas', label: 'Entradas' }, { value: 'saidas', label: 'Saídas (SPED Fiscal)' }]} /></div>
+        </Tip>
+        {saidas
+          ? <FilterBar value={gf} onChange={(v) => upd({ gfSaidas: v })} optionsOverride={optSaidas} partLabel="Destinatário" />
+          : <FilterBar />}
       </div>
-      <RulesChip />
+      {saidas ? <IndexBanner tipo="ICMS_IPI" /> : <RulesChip />}
       <div className="flex min-h-0 flex-1 gap-3">
         <SidePanel id="report-fields" title="Campos" defaultWidth={264} min={200} max={480}>
-          <FieldList rp={rp} onDrag={(d) => { dragRef.current = d }} addRow={addRow} setCol={(k) => upd({ col: k, rows: rp.rows.filter((x) => x !== k) })} toggleMetric={toggleMetric} />
+          <FieldList rp={rp} saidas={saidas} onDrag={(d) => { dragRef.current = d }} addRow={addRow} setCol={(k) => upd({ col: k, rows: rp.rows.filter((x) => x !== k) })} toggleMetric={toggleMetric} />
         </SidePanel>
 
         <div className="flex min-w-0 flex-1 flex-col gap-2 tall:gap-3">
@@ -254,7 +285,7 @@ export function ReportPage() {
             </Tip>
             <div className="flex-1" />
             {!cfgCollapsed && <CollapseToggle collapsed={false} onToggle={() => setCfgCollapsed(true)} label="montagem" />}
-            <Layouts rp={rp} upd={upd} />
+            <Layouts rp={rp} upd={upd} setBase={setBase} />
             <Button variant="primary" icon={<ArrowDownToLine className="h-4 w-4" />} disabled={!data || !rp.metrics.length}
               onClick={() => runExport('/api/export/report', { ...body, appliedFilterName: state.appliedFilterName }, 'Excel do relatório')}>Excel</Button>
           </div>
@@ -276,10 +307,17 @@ export function ReportPage() {
             {error ? <span className="text-bad">{error}</span> : data ? (
               <>
                 <span><b className="text-fg">{fmtInt(data.rowCount ?? 1)}</b> linha(s){data.truncated ? <span className="text-warn"> · exibindo as {fmtInt(data.rows.length)} primeiras pela ordenação; a linha Total considera todas</span> : ''}</span>
+                {saidas ? (<>
+                  <Tip content="Saídas do SPED Fiscal (IND_OPER = 1; canceladas/denegadas/inutilizadas fora). Com C170: uma linha por item, rateada para fechar com o C190. Sem C170 (regra da NF-e/NFC-e própria): uma linha por C190/C590/D190/D590/D730, sem NCM. PIS/COFINS do C170 ou do documento, rateado. Alíquota média = imposto ÷ base, só das linhas que têm base.">
+                    <span className="inline-flex items-center gap-1 text-info"><ShieldCheck className="h-3.5 w-3.5" />Saídas do SPED Fiscal, sem duplicidade</span>
+                  </Tip>
+                  <SaidasConf />
+                </>) : (
                 <Tip content="O relatório lê a base consolidada: o valor e o ICMS/IPI vêm do SPED Fiscal; o PIS/COFINS da EFD-Contribuições já está atribuído a uma única linha. Créditos sem par no SPED Fiscal entram como 'Somente EFD' com valor contábil zero. Assim nenhum valor é contado duas vezes, e o Total é calculado direto da base.">
                   <span className="inline-flex items-center gap-1 text-ok"><ShieldCheck className="h-3.5 w-3.5" />Consolidado SPED Fiscal + EFD-Contribuições, sem duplicidade</span>
                 </Tip>
-                <span className="inline-flex items-center gap-1"><Database className="h-3.5 w-3.5" />{data.source.replace('fato_entradas_consolidadas', 'itens (fato)')} · {data.ms} ms</span>
+                )}
+                <span className="inline-flex items-center gap-1"><Database className="h-3.5 w-3.5" />{data.source.replace('fato_entradas_consolidadas', 'itens (fato)').replace('fato_saidas', 'saídas (SPED Fiscal)')} · {data.ms} ms</span>
               </>
             ) : null}
             <div className="flex-1" />
@@ -302,7 +340,7 @@ export function ReportPage() {
             {selected && docsH.handle}
             {selected && (
               <div className="flex shrink-0 flex-col" style={{ height: docsH.h }}>
-                <DocsPanel path={selected.path} base={base} ctx={{ ...base, hierarchy: rp.rows }} onClose={() => setSelected(null)} onExport={runExport} />
+                <DocsPanel path={selected.path} base={base} ctx={{ ...base, hierarchy: rp.rows }} onClose={() => setSelected(null)} onExport={runExport}  partLabel={saidas ? 'Destinatário' : 'Fornecedor'} dimLabelFn={dimLabel} />
               </div>
             )}
           </div>
@@ -371,12 +409,13 @@ function Chip({ label, n, tone = 'accent', onRemove, onDragStart, onDrop }: { la
   )
 }
 
-function FieldList({ rp, onDrag, addRow, setCol, toggleMetric }: { rp: ReportState; onDrag: (d: Drag) => void; addRow: (k: string) => void; setCol: (k: string) => void; toggleMetric: (k: string) => void }) {
+function FieldList({ rp, saidas, onDrag, addRow, setCol, toggleMetric }: { rp: ReportState; saidas: boolean; onDrag: (d: Drag) => void; addRow: (k: string) => void; setCol: (k: string) => void; toggleMetric: (k: string) => void }) {
   const { meta } = useApp()
   const [q, setQ] = useState('')
   const n = q.trim().toLowerCase()
-  const dims = meta.dimensions.filter((d) => !n || d.label.toLowerCase().includes(n))
-  const mets = meta.metrics.filter((m) => !n || m.label.toLowerCase().includes(n))
+  const dims = meta.dimensions.filter((d) => !(saidas && SO_ENTRADAS_DIM.has(d.key)))
+    .map((d) => ({ ...d, label: (saidas && LABEL_SAIDAS[d.key]) || d.label })).filter((d) => !n || d.label.toLowerCase().includes(n))
+  const mets = meta.metrics.filter((m) => !(saidas && SO_ENTRADAS_MET.has(m.key))).filter((m) => !n || m.label.toLowerCase().includes(n))
   return (
     <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="border-b p-2.5"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar campo…" icon={<Search className="h-4 w-4" />} /></div>
@@ -447,10 +486,13 @@ function HavingEditor({ value, metrics, onChange }: { value: Having[]; metrics: 
   )
 }
 
-function Layouts({ rp, upd }: { rp: ReportState; upd: (p: Partial<ReportState>) => void }) {
+function Layouts({ rp, upd, setBase }: { rp: ReportState; upd: (p: Partial<ReportState>) => void; setBase: (b: ReportBase, extra?: Partial<ReportState>) => void }) {
   const [saveOpen, setSaveOpen] = useState(false)
   const [nome, setNome] = useState('')
-  const apply = (l: ReportLayout) => upd({ rows: l.rows, col: l.col, metrics: l.metrics, sort: { by: l.metrics.find((m) => !m.startsWith('cst') && m !== 'unid') ?? 'vl_contabil', dir: 'desc' }, having: [], texto: '' })
+  const apply = (l: ReportLayout) => {
+    const p: Partial<ReportState> = { rows: l.rows, col: l.col, metrics: l.metrics, sort: { by: l.metrics.find((m) => !m.startsWith('cst') && m !== 'unid') ?? 'vl_contabil', dir: 'desc' }, having: [], texto: '' }
+    setBase(l.base ?? rp.base ?? 'entradas', p)
+  }
   return (
     <>
       <Menu trigger={<Button icon={<LayoutTemplate className="h-4 w-4" />}>Modelos</Button>}>
@@ -469,10 +511,43 @@ function Layouts({ rp, upd }: { rp: ReportState; upd: (p: Partial<ReportState>) 
       </Menu>
       <Dialog open={saveOpen} onOpenChange={setSaveOpen} title="Salvar modelo de relatório" description="Guarda linhas, colunas e valores para reabrir com um clique."
         footer={<><Button variant="ghost" onClick={() => setSaveOpen(false)}>Cancelar</Button>
-          <Button variant="primary" disabled={!nome.trim()} onClick={() => { upd({ layouts: [...rp.layouts, { nome: nome.trim(), rows: rp.rows, col: rp.col, metrics: rp.metrics }] }); setSaveOpen(false); setNome(''); toast.success('Modelo salvo') }}>Salvar</Button></>}>
+          <Button variant="primary" disabled={!nome.trim()} onClick={() => { upd({ layouts: [...rp.layouts, { nome: nome.trim(), rows: rp.rows, col: rp.col, metrics: rp.metrics, base: rp.base }] }); setSaveOpen(false); setNome(''); toast.success('Modelo salvo') }}>Salvar</Button></>}>
         <Field label="Nome do modelo"><Input autoFocus value={nome} onChange={(e) => setNome(e.target.value)} placeholder="ex.: Compras por fornecedor e item" /></Field>
       </Dialog>
     </>
   )
 }
 
+
+// ------------------------------------------------------------------------------------------------------------
+/** Conferência da visão de saídas com o próprio SPED: soma das linhas x registros analíticos (C190...) nota a nota. */
+function SaidasConf() {
+  const { dataVersion } = useApp()
+  const [r, setR] = useState<{ resumo: any; docs: any; divergentes: number; notas: number } | null>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => { api.get('/api/saidas/conferencia').then(setR).catch(() => setR(null)) }, [dataVersion])
+  if (!r) return null
+  const ok = r.divergentes === 0
+  const cols: MiniCol[] = [
+    { key: 'competencia', label: 'Competência', render: (x) => fmtComp(x.competencia) }, { key: 'cnpj_filial', label: 'Filial' },
+    { key: 'num_doc', label: 'Nota' }, { key: 'cod_mod', label: 'Mod.' }, { key: 'cfops', label: 'CFOP' }, { key: 'itens', label: 'Itens (C170)', type: 'int' },
+    { key: 'sped_valor', label: 'Valor C190', type: 'money' }, { key: 'rel_valor', label: 'Valor relatório', type: 'money' },
+    { key: 'sped_icms', label: 'ICMS C190', type: 'money' }, { key: 'rel_icms', label: 'ICMS relatório (C170)', type: 'money' },
+    { key: 'sped_ipi', label: 'IPI C190', type: 'money' }, { key: 'rel_ipi', label: 'IPI relatório', type: 'money' },
+  ]
+  return (
+    <>
+      <Tip content={ok ? `Todas as ${fmtInt(r.notas)} notas de saída fecham com os registros analíticos do próprio SPED (valor, base e ICMS, ST e IPI).`
+        : 'Notas em que a soma dos itens (C170) não bate com o C190 do próprio arquivo — o relatório mostra o valor do item como está no C170. Clique para ver.'}>
+        <button onClick={() => !ok && setOpen(true)} className={cx('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5', ok ? 'text-ok' : 'bg-bad/10 font-medium text-bad hover:bg-bad/15')}>
+          {ok ? <>✓ confere com o C190 ({fmtInt(r.notas)} notas)</> : <>{fmtInt(r.divergentes)} nota(s) com diferença C170 × C190</>}
+        </button>
+      </Tip>
+      <Dialog open={open} onOpenChange={setOpen} wide title="Saídas: notas em que os itens (C170) não fecham com o C190"
+        description="Diferença no próprio arquivo do SPED Fiscal. O relatório usa os valores do C170; aqui estão os totais do C190 para comparação."
+        footer={<Button icon={<ArrowDownToLine className="h-4 w-4" />} onClick={() => runExport2('/api/export/saidas-conferencia', {}, 'Excel da conferência')}>Excel</Button>}>
+        <MiniTable cols={cols} rows={tableRows(r.docs)} maxH="60vh" />
+      </Dialog>
+    </>
+  )
+}

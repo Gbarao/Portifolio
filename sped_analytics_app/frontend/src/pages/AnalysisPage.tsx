@@ -403,8 +403,9 @@ export function RulesChip() {
   )
 }
 
-export function DocsPanel({ path, base, ctx, onClose, onExport }: { path: PathItem[]; base: any; ctx: any; onClose: () => void; onExport: (u: string, b: any, l: string) => void }) {
-  const { dimLabel } = useApp()
+export function DocsPanel({ path, base, ctx, onClose, onExport, partLabel = 'Fornecedor', dimLabelFn }: { path: PathItem[]; base: any; ctx: any; onClose: () => void; onExport: (u: string, b: any, l: string) => void; partLabel?: string; dimLabelFn?: (k: string) => string }) {
+  const { dimLabel: dimLabel0 } = useApp()
+  const dimLabel = dimLabelFn ?? dimLabel0
   const [t, setT] = useState<Table | null>(null)
   const [loading, setLoading] = useState(true)
   const [sort, toggleSort] = useSort(null)
@@ -417,7 +418,7 @@ export function DocsPanel({ path, base, ctx, onClose, onExport }: { path: PathIt
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(path), JSON.stringify(base)])
-  const g = useMemo(() => tableToGrid(t, { sticky: 0, labels: { razao_social_fornecedor: 'Fornecedor', nome_filial: 'Filial' } }), [t])
+  const g = useMemo(() => tableToGrid(t, { sticky: 0, labels: { razao_social_fornecedor: partLabel, cnpj_cpf_fornecedor: `CNPJ ${partLabel}`, nome_filial: 'Filial' } }), [t, partLabel])
   const cols = useMemo(() => {
     const order = ['num_doc', 'serie', 'dt_doc', 'dt_e_s', 'razao_social_fornecedor', 'cnpj_cpf_fornecedor', 'cfops', 'vl_contabil', 'vl_icms', 'vl_icms_st_fcp', 'vl_ipi', 'vl_pis', 'vl_cofins', 'qtd', 'linhas', 'status_efd', 'nivel_cruzamento_efd', 'chave', 'cod_mod', 'reg_doc', 'competencia', 'nome_filial', 'cnpj_filial', 'origem']
     const by = Object.fromEntries(g.columns.map((c) => [c.key, c]))

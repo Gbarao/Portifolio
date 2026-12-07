@@ -632,7 +632,12 @@ SELECT n.* EXCLUDE (nat_informada),
             WHEN n.nivel_cruzamento_efd = 'EC_SEM_PAR' THEN 'Somente EFD — sem correspondência no SPED Fiscal'
             WHEN n.nivel_cruzamento_efd = 'EC_EXCLUSIVO' THEN 'Exclusivo EFD-Contribuições'
             ELSE 'Escriturado na EFD-Contribuições' END AS status_efd,
-       coalesce(n.file_id_sf, n.file_id_ec) * 4294967296 + coalesce(n.doc_id, 0) AS doc_key
+       coalesce(n.file_id_sf, n.file_id_ec) * 4294967296 + coalesce(n.doc_id, 0) AS doc_key,
+       CASE WHEN coalesce(n.vl_bc_icms, 0) > 0 THEN coalesce(n.vl_icms, 0) ELSE 0 END AS vl_icms_cbc,
+       CASE WHEN coalesce(n.vl_bc_icms_st, 0) > 0 THEN coalesce(n.vl_icms_st, 0) ELSE 0 END AS vl_icms_st_cbc,
+       CASE WHEN coalesce(n.vl_bc_ipi, 0) > 0 THEN coalesce(n.vl_ipi, 0) ELSE 0 END AS vl_ipi_cbc,
+       CASE WHEN coalesce(n.vl_bc_pis, 0) > 0 THEN coalesce(n.vl_pis, 0) ELSE 0 END AS vl_pis_cbc,
+       CASE WHEN coalesce(n.vl_bc_cofins, 0) > 0 THEN coalesce(n.vl_cofins, 0) ELSE 0 END AS vl_cofins_cbc
 FROM t_fato_new n
 LEFT JOIN dim_filial df ON df.cnpj_filial = n.cnpj_filial
 LEFT JOIN dim_fornecedor fo ON fo.cnpj_cpf = n.cnpj_cpf_fornecedor

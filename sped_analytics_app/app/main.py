@@ -19,6 +19,8 @@ if __package__ in (None, ""):
 
 from app import config  # noqa: E402
 
+log = logging.getLogger("app")
+
 
 def _cli_import(paths: list[str]) -> None:
     from app.database.engine import get_db
@@ -41,11 +43,40 @@ def _free_port(start: int) -> int:
     raise RuntimeError("Nenhuma porta livre encontrada")
 
 
-def run_app(native: bool) -> None:
-    """Sobe a API + interface em 127.0.0.1 e abre a janela nativa (pywebview) ou o navegador."""
+_PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
+body{{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:'Segoe UI',system-ui,sans-serif;
+background:#f6f7f9;color:#111827}} .c{{max-width:520px;padding:32px;text-align:center}} h1{{font-size:18px;margin:16px 0 8px}}
+p{{font-size:13.5px;color:#64708a;line-height:1.5;margin:6px 0}} .s{{width:28px;height:28px;border:3px solid #c7d2fe;
+border-top-color:#4f46e5;border-radius:50%;margin:0 auto;animation:r 0.9s linear infinite}} @keyframes r{{to{{transform:rotate(360deg)}}}}
+code{{font-size:12px;background:#eef0f4;padding:2px 6px;border-radius:4px}}</style></head>
+<body><div class="c">{icon}<h1>{title}</h1>{body}</div></body></html>"""
+
+
+def _page(title: str, body: str, spinner: bool = False) -> str:
+    return _PAGE.format(icon='<div class="s"></div>' if spinner else "", title=title, body=body)
+
+
+LOADING_HTML = _page("Abrindo a Consolidação Fiscal SPED…",
+                     "<p>Preparando a base de dados.</p><p>Na primeira abertura depois de uma atualização a base é "
+                     "reorganizada a partir dos arquivos já importados — em bases grandes isso leva alguns minutos. "
+                     "Não é preciso abrir de novo.</p>", spinner=True)
+
+
+def _error_html(e: Exception) -> str:
+    msg = str(e)
+    if "lock" in msg.lower():
+        return _page("O programa já está aberto",
+                     "<p>Outra janela da Consolidação Fiscal SPED está usando a base de dados.</p>"
+                     "<p>Feche esta janela e use a que já está aberta (veja a barra de tarefas).</p>")
+    from html import escape
+    return _page("Não foi possível abrir o programa",
+                 f"<p>{escape(msg[:400])}</p><p>Detalhes em <code>{escape(str(config.DATA_DIR / 'logs' / 'app.log'))}</code></p>")
+
+
+def _start_server(native: bool):
+    """Cria a API, sobe o servidor em segundo plano e devolve (server, thread, url)."""
     import threading
     import time
-    import webbrowser
 
     import uvicorn
 
@@ -56,16 +87,24 @@ def run_app(native: bool) -> None:
     url = f"http://{config.UI_HOST}:{port}/"
     server = uvicorn.Server(uvicorn.Config(app, host=config.UI_HOST, port=port, log_level="warning",
                                            access_log=False, timeout_keep_alive=30))
+    t = threading.Thread(target=server.run, daemon=True, name="api")
+    t.start()
+    for _ in range(400):
+        if server.started:
+            break
+        time.sleep(0.05)
     print(f"Consolidação Fiscal SPED em {url}  (dados: {config.DATA_DIR})", flush=True)
+    return server, t, url
+
+
+def run_app(native: bool) -> None:
+    """Janela nativa (pywebview): abre na hora com "Abrindo…", prepara a base e o servidor em segundo plano e então
+    carrega a interface. Sem pywebview: servidor + navegador (o terminal fica aberto para manter o programa rodando)."""
+    import webbrowser
+
     if native:
         import webview  # type: ignore
 
-        t = threading.Thread(target=server.run, daemon=True, name="api")
-        t.start()
-        for _ in range(200):
-            if server.started:
-                break
-            time.sleep(0.05)
         try:
             webview.settings["ALLOW_DOWNLOADS"] = True
         except Exception:  # noqa: BLE001
@@ -75,15 +114,31 @@ def run_app(native: bool) -> None:
         opts = dict(width=1440, height=900, min_size=(960, 600), resizable=True, maximized=True, zoomable=True,
                     text_select=True)
         try:
-            webview.create_window("Consolidação Fiscal SPED", url, **opts)
+            win = webview.create_window("Consolidação Fiscal SPED", html=LOADING_HTML, **opts)
         except TypeError:   # pywebview antigo sem algum dos parâmetros
-            webview.create_window("Consolidação Fiscal SPED", url, width=1440, height=900, min_size=(960, 600))
-        webview.start()
-        server.should_exit = True
-        t.join(timeout=5)
+            win = webview.create_window("Consolidação Fiscal SPED", html=LOADING_HTML, width=1440, height=900,
+                                        min_size=(960, 600))
+        holder: dict = {}
+
+        def boot() -> None:
+            try:
+                holder["server"], holder["thread"], url = _start_server(native=True)
+                win.load_url(url)
+            except Exception as e:  # noqa: BLE001
+                log.exception("Falha ao abrir")
+                win.load_html(_error_html(e))
+
+        webview.start(boot)
+        if holder.get("server"):
+            holder["server"].should_exit = True
+            holder["thread"].join(timeout=5)
     else:
-        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-        server.run()
+        server, t, url = _start_server(native=False)
+        webbrowser.open(url)
+        try:
+            t.join()
+        except KeyboardInterrupt:
+            server.should_exit = True
     try:
         from app.database.engine import get_db
         get_db().close()
@@ -91,7 +146,22 @@ def run_app(native: bool) -> None:
         pass
 
 
+def _redirect_std_if_windowless() -> None:
+    """Sem terminal (pythonw.exe no Windows) não há stdout/stderr; o servidor e o registro de eventos precisam deles.
+    Nesse caso a saída vai para data/logs/app.log."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    log_dir = config.DATA_DIR / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    f = open(log_dir / "app.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115 — aberto durante todo o programa
+    if sys.stdout is None:
+        sys.stdout = f
+    if sys.stderr is None:
+        sys.stderr = f
+
+
 def main() -> None:
+    _redirect_std_if_windowless()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser(description="Consolidação Fiscal SPED (local)")
     ap.add_argument("--browser", action="store_true", help="abrir no navegador em vez de janela nativa")

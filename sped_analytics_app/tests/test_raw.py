@@ -55,7 +55,7 @@ def test_visao_geral_e_registros(env):
     assert {u["cnpj"] for u in o["unidades"]} == {sd.CNPJ_A, sd.CNPJ_B}
     regs = {r["reg"]: r for r in c.post("/api/raw/ICMS_IPI/registers", json={"competencias": ["2024-01"]}).json()}
     # todos os C100 do arquivo, inclusive a saída e a nota cancelada (que o cruzamento ignora)
-    assert regs["C100"]["n"] == 2 * 5 and regs["C100"]["descricao"]
+    assert regs["C100"]["n"] == 2 * 7 and regs["C100"]["descricao"]   # 5 entradas/cancelada/saída + 2 saídas sem C170
     assert regs["0000"]["n"] == 2 and regs["9999"]["n"] == 2
     ec = {r["reg"]: r["n"] for r in c.post("/api/raw/CONTRIB/registers", json={"unidades": [sd.CNPJ_B]}).json()}
     assert set(ec) >= {"C010", "C190", "C191", "C195", "0140"} and "A170" not in ec   # A170 é da matriz
@@ -65,16 +65,16 @@ def test_consulta_c100_com_saidas_e_canceladas(env):
     c = env["c"]
     q = {"reg": "C100", "competencias": ["2024-01"], "unidades": [sd.CNPJ_A]}
     r = c.post("/api/raw/ICMS_IPI/query", json=q).json()
-    assert r["total"] == 5
+    assert r["total"] == 7
     cols = r["columns"]
     rows = [dict(zip(cols, x)) for x in r["rows"]]
-    assert [x["NUM_DOC"] for x in rows] == ["1001", "1002", "1003", "1004", "1005"]
+    assert [x["NUM_DOC"] for x in rows] == ["1001", "1002", "1003", "1004", "1005", "1006", "1008"]
     assert {x["COD_SIT"] for x in rows} == {"00", "02"}
     assert rows[0]["VL_DOC"] == 1600.0 and rows[0]["DT_DOC"] == "2024-01-05"
     assert rows[0]["part_nome"] == "FORNECEDOR X LTDA" and rows[0]["part_cnpj_cpf"] == sd.F_X
     assert rows[0]["linha_original"].startswith("|C100|0|1|FX|55|00|1|1001|")
     s = c.post("/api/raw/ICMS_IPI/query", json={**q, "operacao": "1"}).json()
-    assert s["total"] == 1 and dict(zip(s["columns"], s["rows"][0]))["IND_OPER"] == "1"
+    assert s["total"] == 3 and {dict(zip(s["columns"], x))["IND_OPER"] for x in s["rows"]} == {"1"}
 
 
 def test_registro_filho_com_contexto_do_documento(env):
@@ -83,14 +83,14 @@ def test_registro_filho_com_contexto_do_documento(env):
     assert r["docReg"] == "C100" and r["labels"]["doc_num_doc"] == "C100 · NUM_DOC"
     assert r["columns"][:5] == ["competencia", "unidade", "linha_no", "doc_num_doc", "NUM_ITEM"]
     rows = [dict(zip(r["columns"], x)) for x in r["rows"]]
-    assert len(rows) == 4     # 2 itens NF1 + 1 item NF3 + 1 item da saída
+    assert len(rows) == 6     # 2 itens NF1 + 1 item NF3 + 1 item da saída NF5 + 2 itens da saída NF6
     first = rows[0]
     assert first["doc_num_doc"] == "1001" and first["COD_ITEM"] == "P1" and first["item_descr"] == "CERVEJA LATA"
     assert first["part_nome"] == "FORNECEDOR X LTDA" and first["CFOP"] == "1102" and first["VL_ITEM"] == 1000.0
-    # filtro de operação aplicado pelo documento-pai: só o item da saída
+    # filtro de operação aplicado pelo documento-pai: só os itens das saídas
     s = c.post("/api/raw/ICMS_IPI/query", json={"reg": "C170", "competencias": ["2024-01"], "unidades": [sd.CNPJ_A],
                                                "operacao": "1"}).json()
-    assert s["total"] == 1 and dict(zip(s["columns"], s["rows"][0]))["CFOP"] == "5102"
+    assert s["total"] == 3 and {dict(zip(s["columns"], x))["CFOP"] for x in s["rows"]} == {"5102", "6102"}
 
 
 def test_condicoes_e_busca(env):

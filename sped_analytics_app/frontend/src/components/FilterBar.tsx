@@ -3,7 +3,7 @@ import { Barcode, Building2, CalendarRange, ChevronDown, FilterX, Hash, Layers, 
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { fmtCnpj, fmtComp } from '../lib/format'
 import { useApp } from '../lib/store'
-import type { GlobalFilters, Opt } from '../lib/types'
+import type { GlobalFilters, Opt, Options } from '../lib/types'
 import { Badge, Button, Checkbox, cx, Input, Popover, Select } from './ui'
 
 function norm(s: string) {
@@ -74,14 +74,14 @@ export function FilterButton({ icon, label, count, children, summary }: { icon: 
   )
 }
 
-export function FilterBar() {
-  const { state, set, options } = useApp()
-  const gf = state.gf
-  const upd = (patch: Partial<GlobalFilters>) => set((s) => {
-    const n: any = { ...s.gf, ...patch }
-    Object.keys(n).forEach((k) => { if (n[k] == null || n[k] === '' || (Array.isArray(n[k]) && !n[k].length)) delete n[k] })
-    return { gf: n }
-  })
+/** Filtros globais. Por padrão editam os filtros da Análise; com `value`/`onChange` editam outro conjunto (ex.: saídas). */
+export function FilterBar({ value, onChange, optionsOverride, partLabel = 'Fornecedor' }:
+  { value?: GlobalFilters; onChange?: (gf: GlobalFilters) => void; optionsOverride?: Options | null; partLabel?: string } = {}) {
+  const { state, set, options: opts0 } = useApp()
+  const options = optionsOverride !== undefined ? optionsOverride : opts0
+  const gf = value ?? state.gf
+  const clean = (n: any) => { Object.keys(n).forEach((k) => { if (n[k] == null || n[k] === '' || (Array.isArray(n[k]) && !n[k].length)) delete n[k] }); return n }
+  const upd = (patch: Partial<GlobalFilters>) => (onChange ? onChange(clean({ ...gf, ...patch })) : set((s) => ({ gf: clean({ ...s.gf, ...patch }) })))
   const comps = options?.competencias ?? []
   const label = (list: Opt[] | undefined, v: string) => list?.find((o) => o[0] === v)?.[1] || v
 
@@ -135,7 +135,7 @@ export function FilterBar() {
       <FilterButton icon={<Building2 className="h-4 w-4" />} label="Filial" count={gf.filiais?.length ?? 0} summary={sum1(gf.filiais, options?.filial, fmtCnpj)}>
         <MultiList options={options?.filial ?? []} value={gf.filiais ?? []} onChange={(v) => upd({ filiais: v })} format={fmtCnpj} />
       </FilterButton>
-      <FilterButton icon={<Truck className="h-4 w-4" />} label="Fornecedor" count={gf.fornecedores?.length ?? 0} summary={sum1(gf.fornecedores, options?.fornecedor, fmtCnpj)}>
+      <FilterButton icon={<Truck className="h-4 w-4" />} label={partLabel} count={gf.fornecedores?.length ?? 0} summary={sum1(gf.fornecedores, options?.fornecedor, fmtCnpj)}>
         <MultiList options={options?.fornecedor ?? []} value={gf.fornecedores ?? []} onChange={(v) => upd({ fornecedores: v })} format={fmtCnpj} />
       </FilterButton>
       <FilterButton icon={<Hash className="h-4 w-4" />} label="CFOP" count={gf.cfops?.length ?? 0} summary={gf.cfops?.join(', ')}>
@@ -153,7 +153,7 @@ export function FilterBar() {
       <FilterButton icon={<MapPin className="h-4 w-4" />} label="UF filial" count={gf.ufs_filial?.length ?? 0} summary={gf.ufs_filial?.join(', ')}>
         <MultiList options={options?.uf ?? []} value={gf.ufs_filial ?? []} onChange={(v) => upd({ ufs_filial: v })} />
       </FilterButton>
-      <FilterButton icon={<MapPin className="h-4 w-4" />} label="UF fornecedor" count={gf.ufs_fornecedor?.length ?? 0} summary={gf.ufs_fornecedor?.join(', ')}>
+      <FilterButton icon={<MapPin className="h-4 w-4" />} label={`UF ${partLabel.toLowerCase()}`} count={gf.ufs_fornecedor?.length ?? 0} summary={gf.ufs_fornecedor?.join(', ')}>
         <MultiList options={options?.uf_forn ?? []} value={gf.ufs_fornecedor ?? []} onChange={(v) => upd({ ufs_fornecedor: v })} />
       </FilterButton>
 
@@ -162,7 +162,7 @@ export function FilterBar() {
       </FilterButton>
 
       {any && (
-        <Button variant="ghost" size="sm" icon={<FilterX className="h-4 w-4" />} onClick={() => set({ gf: {} })} className="text-muted">
+        <Button variant="ghost" size="sm" icon={<FilterX className="h-4 w-4" />} onClick={() => (onChange ? onChange({}) : set({ gf: {} }))} className="text-muted">
           Limpar filtros
         </Button>
       )}

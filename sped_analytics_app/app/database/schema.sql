@@ -159,6 +159,12 @@ CREATE TABLE IF NOT EXISTS fato_entradas_consolidadas (
     vl_cofins                 DECIMAL(18,2),
     vl_trib_recuperaveis      DECIMAL(18,2),
     vl_custo_liquido          DECIMAL(18,2),
+    -- imposto das linhas que têm a base correspondente (> 0): numerador da alíquota média ponderada
+    vl_icms_cbc               DECIMAL(18,2),
+    vl_icms_st_cbc            DECIMAL(18,2),
+    vl_ipi_cbc                DECIMAL(18,2),
+    vl_pis_cbc                DECIMAL(18,2),
+    vl_cofins_cbc             DECIMAL(18,2),
     nivel_cruzamento_efd      VARCHAR,       -- N1_ITEM | N1V_POSICAO_VALOR | N2_ITEM_CFOP | N3_CONSOLIDADO_C190 | DOC_CHAVE | DOC_NUMERO | EC_EXCLUSIVO | EC_SEM_PAR
     status_efd                VARCHAR,
     flag_item_sintetico       BOOLEAN,

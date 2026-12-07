@@ -14,11 +14,12 @@ As agregadas são mantidas de forma incremental, por competência, ao final de c
 from __future__ import annotations
 
 FATO = "fato_entradas_consolidadas"
-FATO_VERSION = "4"   # altere ao mudar o esquema/lógica da fato: força recriação + reconsolidação ao abrir
+FATO_VERSION = "5"   # altere ao mudar o esquema/lógica da fato: força recriação + reconsolidação ao abrir
 
 MEASURES = ["qtd", "vl_item", "vl_desc", "vl_rateio_c190", "vl_contabil", "vl_bc_icms", "vl_icms", "vl_bc_icms_st",
             "vl_icms_st", "vl_fcp", "vl_fcp_st", "vl_bc_ipi", "vl_ipi", "vl_bc_pis", "vl_pis", "vl_bc_cofins",
-            "vl_cofins", "vl_trib_recuperaveis", "vl_custo_liquido"]
+            "vl_cofins", "vl_trib_recuperaveis", "vl_custo_liquido", "vl_icms_cbc", "vl_icms_st_cbc", "vl_ipi_cbc",
+            "vl_pis_cbc", "vl_cofins_cbc"]
 
 _BASE = ["competencia", "cnpj_filial", "nome_filial", "uf_filial", "raiz_cnpj_filial", "cfop", "cst_icms",
          "aliq_icms", "cst_ipi", "cst_pis", "cst_cofins", "nat_bc_cred", "nat_bc_cred_origem", "tipo_item", "unid",
