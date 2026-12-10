@@ -1,0 +1,158 @@
+CONSOLIDAÇÃO FISCAL SPED — VERSÃO PESSOAL (SPED Fiscal x EFD-Contribuições) — GUIA RÁPIDO
+==========================================================================================
+
+VERSÃO PESSOAL (2.5.0 pessoal)
+  - Programa separado da versão de trabalho (2.4.1): instale em OUTRA pasta. Cada pasta tem a sua base (pasta data),
+    o seu atalho ("Consolidacao Fiscal SPED Pessoal") e a sua porta local (8775; a de trabalho usa 8765). As duas
+    podem ficar instaladas e abertas ao mesmo tempo sem misturar dados.
+  - Os arquivos SPED precisam ser importados também nesta versão (a base da versão de trabalho não é compartilhada).
+  - Novidades: telas "Bloco E (ICMS/IPI)" e "Reforma tributária" (descritas abaixo).
+
+REQUISITO
+  Python 3.11 ou superior (testado com 3.13): https://www.python.org/downloads/
+  No Windows, durante a instalação do Python, marque "Add python.exe to PATH".
+
+WINDOWS
+  1. Extraia o .zip em uma pasta própria, diferente da versão de trabalho
+     (ex.: C:\Users\voce\OneDrive\Desktop\IA\SPED\ConsolidacaoFiscalSPED). Não execute de dentro do .zip.
+  2. Dê dois cliques em  instalar.bat           (uma única vez; requer internet só nesta etapa)
+  3. Abra pelo atalho "Consolidacao Fiscal SPED Pessoal" criado na Área de Trabalho (ou por iniciar.bat).
+     Abre só a janela do programa, sem terminal; enquanto prepara a base aparece "Abrindo…". Para fechar, feche a
+     janela. Mensagens técnicas ficam em data\logs\app.log.
+     Alternativas:
+       iniciar_demonstracao.bat  -> gera arquivos SPED de exemplo e abre o programa com eles
+       abrir_no_navegador.bat    -> abre no navegador (use se a janela nativa não abrir)
+
+macOS / LINUX
+  1. Extraia o .zip.  2. No terminal, dentro da pasta:  ./instalar.sh   3. ./iniciar.sh
+     (demonstração: ./iniciar.sh --demo  |  navegador: ./iniciar.sh --browser)
+
+USO (menu à esquerda)
+  1. "Arquivos": informe a pasta com os TXT do SPED Fiscal e da EFD-Contribuições (subpastas incluídas) e clique
+     em Importar, ou arraste os arquivos para a área indicada. O tipo de cada arquivo é detectado automaticamente.
+  2. "Análise": filtros no topo (aplicados na hora). Na visão Árvore, clique na seta ▸ (ou dê duplo clique) para
+     abrir Empresa > Fornecedor > CFOP > Item; um clique simples em qualquer linha lista as notas fiscais no painel
+     de baixo. Também há as visões Tabela e Mês a mês, a escolha de colunas e a ordem dos níveis.
+  3. "Relatório dinâmico": arraste campos para Linhas (ex.: Unidade, Fornecedor, CFOP, Descrição do item),
+     Colunas (opcional, ex.: Competência) e Valores (Valor contábil, ICMS, IPI, PIS, COFINS...). O relatório se
+     atualiza sozinho a cada mudança. Ordene do maior para o menor (ou ao contrário), filtre por texto ou por
+     valor (ex.: PIS > 0), ligue subtotais, salve modelos e exporte para Excel. Sempre é o consolidado das duas
+     obrigações, sem valor duplicado. Clique em uma linha para ver as notas fiscais.
+  4. "Busca por fornecedor": digite o CNPJ, CPF, raiz (8 dígitos) ou parte do nome e escolha na lista. Mostra o
+     cadastro (todas as versões do 0150/0175), as entradas consolidadas (por mês, filial, CFOP, itens, notas) e,
+     em "Nos arquivos", cada linha dos TXT ligada a ele, separando entradas e saídas. "Excel completo" exporta tudo.
+  5. "Bloco M (PIS/Cofins)": apuração da EFD-Contribuições por empresa e período — demonstrativo do M200/M600,
+     créditos (M100/M105), contribuição (M210/M205), ajustes, receitas não tributadas (M400/M410), saldos de
+     créditos (1100/1500), conferência da base de crédito com os documentos e verificações aritméticas.
+  6. "SPED Fiscal" e "EFD-Contribuições": o conteúdo dos arquivos exatamente como está no TXT, sem cruzamento.
+     Escolha o registro na lista da esquerda (C100, C170, E110, M200...), filtre por período, unidade, arquivo,
+     entradas/saídas, texto ou condições por campo, e exporte para Excel. O modo "Arquivo" mostra o TXT inteiro.
+  7. "Regras e filtros": regras sob demanda, filtros salvos (também na barra lateral, 1 clique) e análises
+     congeladas.
+  8. "Auditoria": divergências entre SPED Fiscal e EFD-Contribuições. Ao carregar os primeiros arquivos
+     reais, confira (as verificações rodam sozinhas ao abrir a tela):
+       - "Fechamento": deve ficar em 0 (todo PIS/COFINS da EFD está no totalizador);
+       - "Diagnóstico": mostra quanto casou item a item (N1), por rateio (N2/N3) e quanto ficou sem par.
+
+AJUSTE À TELA
+  - Ctrl + / Ctrl − / Ctrl 0 (ou Ctrl + roda do mouse): aumenta, reduz ou restaura o tamanho de tudo.
+  - Arraste a borda dos painéis laterais para alargá-los; a seta « recolhe o painel. Painéis de baixo (notas
+    fiscais, detalhes) são ajustados pelo divisor acima deles.
+  - O botão de tela cheia (canto da tabela) amplia a tabela; Esc volta.
+  - "Recolher indicadores" / "Recolher montagem" liberam espaço vertical (em notebooks já começam recolhidos).
+
+BLOCO E (ICMS/IPI) — menu "Apuração"
+  - Apuração do SPED Fiscal por filial e competência, como informada no Bloco E: quanto de débito, quanto de crédito,
+    saldo credor anterior, deduções, ICMS a recolher e saldo credor a transportar (E110), com gráfico mês a mês.
+  - Indicadores: débitos, créditos, ICMS a recolher, saldo credor de ICMS (último mês de cada filial: saldo é estoque,
+    não se soma mês a mês), ST + DIFAL/FCP + IPI a recolher e total a pagar.
+  - Abas: ICMS-ST por UF (E200/E210), DIFAL/FCP por UF (E300/E310), IPI (E520, E510 por CFOP, E530), ajustes
+    (E111/E220/E311, com a utilização do ajuste lida do 4º caractere do código), obrigações a recolher
+    (E116/E250/E316) e valores declaratórios (E115).
+  - "Documentos por CFOP": soma dos analíticos C190/C590/D190/D590/D730. "Só entradas sem crédito" mostra entradas
+    com valor e ICMS zero, para revisar crédito que possa ser recuperado.
+  - "Conferência": débitos e créditos do E110 x soma do ICMS dos analíticos (CFOP 5/6/7 e 1605 débito; 1/2/3 e 5605
+    crédito); IPI do E520 x E510. Cupom fiscal, CF-e SAT e outros registros não entram e podem explicar diferenças.
+  - "Verificações": contas entre os registros (saldo apurado, a recolher, saldo credor, E111 x E110, E116 x E110,
+    saldo credor anterior = saldo transportado no mês anterior, ST, DIFAL/FCP e IPI).
+  - Usa as linhas originais guardadas: não precisa reimportar.
+
+REFORMA TRIBUTÁRIA — menu "Simulações"
+  - Recalcula as operações do período selecionado com a CBS (padrão 10,5%) e o IBS (padrão 0,1%) e compara com o que
+    se paga hoje: PIS/Cofins a recolher (M200/M600 da EFD-Contribuições) + IPI a recolher (E520).
+  - Parâmetros no painel da esquerda: alíquotas, IPI zerado ou mantido e o que sai da base (ICMS, ICMS-ST, IPI,
+    PIS/Cofins). Base = valor contábil menos os tributos marcados.
+  - Aba "Operações por CFOP": marque o que entra. Padrão: compras e vendas, energia, comunicação, transporte, ativo,
+    uso e consumo, serviços com ISS, importação e créditos que só existem na EFD-Contribuições; devoluções abatem o
+    outro lado; transferências, exportações, remessas e retornos ficam fora. Tudo ajustável.
+  - Apuração por empresa (raiz do CNPJ), mês a mês, com saldo credor de CBS levado ao mês seguinte.
+  - Abas: hoje x simulado mês a mês, por CFOP, por filial, por NCM, premissas e limites. Visão do período, média
+    mensal ou projeção de 12 meses. Excel com todas as abas e os parâmetros usados.
+  - É simulação: não considera alíquotas reduzidas, regimes específicos, Simples Nacional, crédito presumido,
+    mudança de preços nem Imposto Seletivo. Confira as premissas antes de usar os números.
+
+CORREÇÃO (v2.4.1)
+  - Telas que ficavam em "Carregando…" enquanto o programa fazia uma operação longa (montar a base de saídas,
+    reconsolidar, importar): o salvamento automático da tela não espera mais essas operações, e a base de saídas é
+    montada em segundo plano com barra de progresso. As outras telas continuam funcionando enquanto isso.
+
+SAÍDAS (v2.4.0) — Relatório dinâmico
+  - Botão "Entradas | Saídas (SPED Fiscal)" no topo do relatório. Saídas = documentos de saída do SPED Fiscal (C100, C500,
+    D100, D500, D700 com IND_OPER = 1; canceladas, denegadas e inutilizadas ficam fora), sem cruzamento com a EFD.
+  - Nota com itens (C170): uma linha por item, com os valores exatamente como no C170 (base, ICMS, ST, IPI, PIS, COFINS);
+    frete/seguro/outras despesas do cabeçalho entram no valor contábil pelo rateio do C190, para fechar com ele.
+    Nota sem itens (ex.: NFC-e): uma linha por registro analítico (C190...), sem NCM.
+  - Selo "confere com o C190": soma das linhas x registros analíticos do próprio arquivo, nota a nota. Se algum C170 não
+    fechar com o C190 no arquivo, aparece "N nota(s) com diferença" — clique para ver a lista e exportar.
+  - "Fornecedor" vira "Destinatário" e "UF fornecedor" vira "UF destinatário". NFC-e sem participante aparece como
+    "SEM PARTICIPANTE (CONSUMIDOR FINAL)", sem UF.
+  - Modelos prontos: "Saídas · Alíquota média › UF do destinatário › Empresa", "› UF do destinatário › CFOP",
+    "› Empresa › NCM" e "Saídas · ICMS por Empresa × UF do destinatário". Os filtros das saídas são separados dos das entradas.
+  - Usa as linhas originais já guardadas: não precisa reimportar. Arquivos antigos sem linhas guardadas: use o aviso
+    "Indicar a pasta dos arquivos" que aparece na tela.
+
+ALÍQUOTA MÉDIA (v2.3.3) — Relatório dinâmico
+  - Valores novos: Alíq. média ICMS, ICMS-ST, IPI, PIS, COFINS (%) e Recuperáveis (% do valor contábil). É a alíquota efetiva
+    ponderada: soma do imposto ÷ soma da base × 100 (não é a média simples das alíquotas das linhas). Vale para qualquer
+    agrupamento e para o Total.
+  - Campos novos: "Empresa (raiz CNPJ)" (Linhas/Colunas) e filtro "UF fornecedor" (o botão "UF" agora se chama "UF filial").
+  - Menu Modelos: "Alíquota média › UF do fornecedor › Empresa", "› UF da filial › Unidade", "› NCM", "› UF do fornecedor › NCM",
+    "› Empresa › NCM" e os cruzamentos de ICMS por NCM/Empresa × UF do fornecedor.
+  - Linhas de subtotal não mostram alíquota média (só o Total, calculado na base).
+  - Desde a v2.4.0 a alíquota média considera só o imposto das linhas que têm a base correspondente (antes, linhas com
+    IPI ou ICMS-ST sem base podiam elevar a média).
+
+FILTROS DE NCM E EX TIPI (v2.3.2)
+  - Botão "NCM" nos filtros (Análise e Relatório dinâmico): marque NCMs na lista ou cole uma lista (uma por linha ou
+    separadas por vírgula). 8 dígitos = NCM exata (aceita 2203.00.00); menos dígitos = "começa com" (ex.: 2203). Os critérios
+    se somam.
+  - Botão "EX TIPI": filtra pelo código EX da TIPI (campo EX_IPI do registro 0200 do SPED Fiscal e da EFD-Contribuições).
+  - "NCM" e "EX TIPI" também estão na lista de campos do Relatório dinâmico (arraste para Linhas ou Colunas).
+
+ATUALIZAÇÃO DE UMA VERSÃO ANTERIOR
+  1. Feche o programa.
+  2. Extraia o novo .zip por cima da pasta antiga (substituindo os arquivos). NÃO apague a subpasta "data".
+     Se a versão anterior tinha a pasta "app\ui", ela pode ser apagada (não é mais usada).
+  3. Execute instalar.bat de novo (a interface nova usa outros componentes; leva 1 a 2 minutos).
+  4. Abra normalmente. Na primeira abertura a base consolidada é refeita sozinha a partir dos arquivos já
+     importados (não é preciso importar de novo); em bases grandes isso pode levar alguns minutos.
+  5. Arquivos importados em versões anteriores à 2.1 aparecem com o aviso "importado(s) antes de o programa
+     guardar as linhas originais" (telas SPED Fiscal, EFD-Contribuições, Bloco M e Busca por fornecedor).
+     Não é preciso reimportar nem apagar nada:
+       - se os TXT continuam onde estavam na importação: clique em "Indexar agora";
+       - se foram movidos ou renomeados: clique em "Indicar a pasta dos arquivos", informe a pasta onde estão hoje
+         (subpastas incluídas) e "Procurar e indexar". Cada arquivo é reconhecido pelo conteúdo (hash), não pelo
+         nome;
+       - alternativa: importar de novo os mesmos TXT pela tela Arquivos — os já importados são reconhecidos e só
+         têm as linhas originais guardadas (aparecem como "INDEXADO"; nada é duplicado).
+     A Análise e o Relatório dinâmico não dependem disso.
+
+DADOS
+  Tudo fica na subpasta "data" (banco sped_master.duckdb, cache Parquet, filtros, snapshots, exportações).
+  Nada é enviado à internet; a interface roda apenas em 127.0.0.1 (porta 8765 ou a próxima livre).
+  Faça backup pela tela "Arquivos" ou copiando a pasta "data" com o programa fechado.
+
+IMPORTAÇÃO PELA LINHA DE COMANDO (opcional, Windows)
+  .venv\Scripts\python.exe -m app.main --importar "D:\SPED\2024"
+
+Documentação técnica completa: README.md
