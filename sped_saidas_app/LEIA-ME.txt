@@ -1,0 +1,63 @@
+SAÍDAS SPED FISCAL (EFD ICMS/IPI) — GUIA RÁPIDO
+===============================================
+
+O QUE É
+  Programa local, separado da "Consolidação Fiscal SPED", só para o relatório de SAÍDAS a partir do SPED Fiscal.
+  Lê apenas o SPED Fiscal (EFD ICMS/IPI); arquivos da EFD-Contribuições são ignorados. Aceita várias empresas.
+  Não tem Bloco M, cruzamento com a EFD, auditoria, busca por fornecedor nem as telas de "arquivos como estão".
+
+REQUISITO
+  Python 3.11 ou superior (testado com 3.13): https://www.python.org/downloads/
+  No Windows, durante a instalação do Python, marque "Add python.exe to PATH".
+
+WINDOWS
+  1. Extraia o .zip em uma pasta própria (ex.: C:\SaidasSPED). Não use a pasta da Consolidação Fiscal SPED.
+  2. Dê dois cliques em  instalar.bat           (uma única vez; requer internet só nesta etapa)
+  3. Abra pelo atalho "Saidas SPED Fiscal" criado na Área de Trabalho (ou por iniciar.bat).
+     Alternativas:
+       iniciar_demonstracao.bat  -> gera arquivos SPED de exemplo e abre o programa com eles
+       abrir_no_navegador.bat    -> abre no navegador (use se a janela nativa não abrir)
+
+macOS / LINUX
+  1. Extraia o .zip.  2. No terminal, dentro da pasta:  ./instalar.sh   3. ./iniciar.sh
+     (demonstração: ./iniciar.sh --demo  |  navegador: ./iniciar.sh --browser)
+
+USO (menu à esquerda)
+  1. "Arquivos": informe a pasta com os TXT do SPED Fiscal (subpastas incluídas) e clique em Importar, ou arraste
+     os arquivos. Pode misturar empresas e períodos. Arquivo repetido é reconhecido pelo conteúdo e não duplica;
+     retificadora substitui a original do mesmo estabelecimento e período.
+  2. "Relatório dinâmico" (tela inicial): arraste campos para Linhas (ex.: Empresa, CFOP, Destinatário, Item),
+     Colunas (opcional, ex.: Competência) e Valores (Valor contábil, BC ICMS, ICMS, alíquota média, ICMS-ST, IPI,
+     PIS, COFINS...). Ordene, filtre por texto ou por valor, ligue subtotais, salve modelos e exporte para Excel.
+     Clique em uma linha para ver as notas fiscais. O selo "confere com o C190" compara, nota a nota, a soma das
+     linhas com os registros analíticos do próprio arquivo; se houver diferença, clique para ver e exportar.
+  3. "Análise": indicadores, evolução mensal e visões Árvore / Tabela / Mês a mês.
+  4. "Regras e filtros": regras sob demanda, filtros salvos (também na barra lateral) e análises congeladas.
+
+FILTROS (topo do Relatório e da Análise)
+  Período, Empresa (raiz do CNPJ), Filial, Destinatário, CFOP, Item, NCM, EX TIPI, UF da filial, UF do
+  destinatário e, em "Mais", CST, modelo, tipo de item, busca por texto etc. Os filtros ficam gravados ao fechar.
+
+COMO AS SAÍDAS SÃO MONTADAS
+  - Documentos com IND_OPER = 1: C100, C500, D100, D500, D700. Canceladas, denegadas e inutilizadas ficam fora.
+  - Nota com itens (C170): uma linha por item, com os valores do C170; frete/seguro/outras despesas do cabeçalho
+    entram no valor contábil pelo rateio do C190, para fechar com ele.
+  - Nota sem itens (ex.: NF-e de emissão própria, NFC-e): uma linha por registro analítico (C190...), sem NCM.
+  - NFC-e sem participante aparece como "SEM PARTICIPANTE (CONSUMIDOR FINAL)".
+  - Cada arquivo é montado uma única vez, na importação. Abrir o programa não refaz nada.
+
+DESEMPENHO (medido em máquina de 4 núcleos, base sintética)
+  12 arquivos, 346 MB, 2,4 milhões de linhas de TXT (240 mil notas de saída + 240 mil de entrada):
+  importação completa em 21 s; um arquivo novo a mais em 3,5 s; abertura do programa em 0,3 s;
+  relatórios e filtros entre 0,03 s e 0,07 s.
+
+DADOS
+  Tudo fica na subpasta "data" desta pasta (banco, cache Parquet, filtros, snapshots, exportações).
+  Nada é enviado à internet; a interface roda apenas em 127.0.0.1 (porta 8785 ou a próxima livre), então pode ser
+  aberto ao mesmo tempo que a Consolidação Fiscal SPED.
+  Faça backup pela tela "Arquivos" ou copiando a pasta "data" com o programa fechado.
+
+IMPORTAÇÃO PELA LINHA DE COMANDO (opcional, Windows)
+  .venv\Scripts\python.exe -m app.main --importar "D:\SPED\2024"
+
+Documentação técnica: README.md
