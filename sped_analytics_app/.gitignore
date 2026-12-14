@@ -7,3 +7,4 @@ __pycache__/
 .venv/
 *.zip
 frontend/node_modules/
+diagnostico_saidas.txt
