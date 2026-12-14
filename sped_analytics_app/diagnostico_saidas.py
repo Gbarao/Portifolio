@@ -101,6 +101,37 @@ def main() -> int:
         for r in con.execute(f"""SELECT line_no, reg, doc_line, left(linha, 60) FROM sf_linhas WHERE file_id = {fid}
                                  AND reg IN ('C100', 'C170', 'C190') ORDER BY line_no LIMIT 8""").fetchall():
             p(f"  {r}")
+    # ---------------------------------------------------------------- itens (C170) das notas de saída
+    p("\nITENS (C170) por UF: a que nota cada C170 está ligado nas linhas guardadas")
+    con.execute(f"""CREATE TEMP TABLE d AS SELECT file_id, line_no, string_split(linha, '|')[{ind}] AS ind
+                    FROM sf_linhas WHERE reg = 'C100'""")
+    con.execute("""CREATE TEMP TABLE i AS
+        SELECT c.file_id, c.doc_line, coalesce(d.ind, CASE WHEN c.doc_line IS NULL THEN 'sem_pai' ELSE 'pai_nao_C100' END)
+                   AS tipo, count(*) AS n
+        FROM sf_linhas c LEFT JOIN d ON d.file_id = c.file_id AND d.line_no = c.doc_line
+        WHERE c.reg = 'C170' GROUP BY ALL""")
+    p(f"{'UF':<4}{'C170 total':>12}{'em entrada':>12}{'em SAÍDA':>12}{'notas saída c/C170':>20}{'sem pai/outro':>15}"
+      f"{'linhas base c/item':>20}")
+    for r in con.execute("""
+        WITH a AS (SELECT id_arquivo, uf FROM sys_arquivos_importados WHERE ativo AND tipo_sped = 'ICMS_IPI'),
+        x AS (SELECT a.uf, sum(i.n) AS tot, sum(i.n) FILTER (WHERE i.tipo = '0') AS ent,
+                     sum(i.n) FILTER (WHERE i.tipo = '1') AS sai, count(*) FILTER (WHERE i.tipo = '1') AS docs_sai,
+                     sum(i.n) FILTER (WHERE i.tipo NOT IN ('0', '1')) AS orf
+              FROM i JOIN a ON a.id_arquivo = i.file_id GROUP BY 1),
+        b AS (SELECT uf_filial AS uf, count(*) FILTER (WHERE NOT flag_item_sintetico) AS com_item FROM fato_saidas GROUP BY 1)
+        SELECT a.uf, coalesce(x.tot, 0), coalesce(x.ent, 0), coalesce(x.sai, 0), coalesce(x.docs_sai, 0),
+               coalesce(x.orf, 0), coalesce(b.com_item, 0)
+        FROM (SELECT DISTINCT uf FROM a) a LEFT JOIN x ON x.uf = a.uf LEFT JOIN b ON b.uf = a.uf ORDER BY 1""").fetchall():
+        p(f"{str(r[0]):<4}{int(r[1]):>12}{int(r[2]):>12}{int(r[3]):>12}{int(r[4]):>20}{int(r[5]):>15}{int(r[6]):>20}")
+    # estrutura (só registro e nº de linha, sem conteúdo) de uma nota de saída de SP e de PE
+    for uf in ("SP", "PE"):
+        r = con.execute(f"""SELECT d.file_id, d.line_no FROM d JOIN sys_arquivos_importados a ON a.id_arquivo = d.file_id
+                            AND a.ativo AND a.uf = '{uf}' WHERE d.ind = '1' LIMIT 1""").fetchone()
+        if r:
+            seq = con.execute(f"""SELECT reg || '(' || coalesce(CAST(doc_line AS VARCHAR), '-') || ')' FROM sf_linhas
+                                  WHERE file_id = {r[0]} AND line_no BETWEEN {r[1]} AND {r[1] + 12} ORDER BY line_no""").fetchall()
+            p(f"\nEstrutura de uma nota de saída {uf} (registro(linha do pai)), a partir da linha {r[1]}:")
+            p("  " + " ".join(x[0] for x in seq))
     con.close()
     (HERE / "diagnostico_saidas.txt").write_text("\n".join(out), encoding="utf-8")
     print(f"\nResultado gravado em {HERE / 'diagnostico_saidas.txt'}")
