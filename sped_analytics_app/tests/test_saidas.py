@@ -39,7 +39,7 @@ def test_base_de_saidas(env):
     db = env["db"]
     r = saidas.ensure(db)
     assert r["refeita"] and r["linhas"] == 16          # por arquivo: NF5 (1 item) + NF6 (2 itens) + NF7 (1 C190)
-    assert saidas.ensure(db) == {"refeita": False}       # só refaz quando os arquivos mudam
+    assert saidas.ensure(db)["refeita"] is False        # só refaz quando os arquivos mudam
     rows = q(db, "SELECT num_doc, sum(vl_contabil) AS v, count(*) AS n FROM fato_saidas "
                  "WHERE competencia = '2024-01' AND cnpj_filial = '11111111000191' GROUP BY 1 ORDER BY 1")
     # valor contábil por documento = VL_DOC do C100 (rateio contra o C190 fecha)
@@ -124,7 +124,7 @@ def test_conferencia_com_o_c190(env):
     ln = db.scalar("SELECT line_no FROM sf_linhas WHERE file_id = ? AND reg = 'C170' AND linha LIKE '|C170|1|P1||100,00000|UN|1000,00|%6102%'", [fid])
     old = db.scalar("SELECT linha FROM sf_linhas WHERE file_id = ? AND line_no = ?", [fid, ln])
     db.con.execute("UPDATE sf_linhas SET linha = ? WHERE file_id = ? AND line_no = ?", [old.replace("|12,00|120,00|", "|12,00|121,00|"), fid, ln])
-    db.con.execute("DELETE FROM sys_meta WHERE chave = 'saidas_sig'")
+    saidas.drop(db)                                       # linhas alteradas "por fora": remonta do zero
     try:
         wait_ready(c)
         r2 = c.get("/api/saidas/conferencia").json()
@@ -134,7 +134,7 @@ def test_conferencia_com_o_c190(env):
         assert c.post("/api/export/saidas-conferencia").json()["name"].startswith("conferencia_saidas")
     finally:
         db.con.execute("UPDATE sf_linhas SET linha = ? WHERE file_id = ? AND line_no = ?", [old, fid, ln])
-        db.con.execute("DELETE FROM sys_meta WHERE chave = 'saidas_sig'")
+        saidas.drop(db)
 
 
 def test_montagem_em_segundo_plano_nao_trava_a_interface(env):
@@ -203,13 +203,13 @@ def test_falha_na_montagem_nao_recomeca_em_ciclo(env, monkeypatch):
     c, db = env["c"], env["db"]
     wait_ready(c)
     calls = []
-    real = saidas._build
+    real = saidas._build_file
 
-    def boom(cur, progress=None):
+    def boom(cur, fid):
         calls.append(1)
         raise RuntimeError("Out of Memory (simulado)")
-    monkeypatch.setattr(saidas, "_build", boom)
-    db.con.execute("DELETE FROM sys_meta WHERE chave = 'saidas_sig'")
+    monkeypatch.setattr(saidas, "_build_file", boom)
+    saidas.drop(db)
     try:
         c.get("/api/saidas/status")
         for _ in range(100):
@@ -224,11 +224,11 @@ def test_falha_na_montagem_nao_recomeca_em_ciclo(env, monkeypatch):
                                                "metrics": ["vl_contabil"]}).status_code == 409
         time.sleep(0.2)
         assert len(calls) == 1
-        monkeypatch.setattr(saidas, "_build", real)
+        monkeypatch.setattr(saidas, "_build_file", real)
         assert c.post("/api/saidas/retry").status_code == 200
         assert wait_ready(c)["ready"]
     finally:
-        monkeypatch.setattr(saidas, "_build", real)
+        monkeypatch.setattr(saidas, "_build_file", real)
         saidas.retry()
 
 
@@ -248,3 +248,64 @@ def test_nao_monta_durante_importacao(env, monkeypatch):
         monkeypatch.undo()
         saidas._BG["running"] = False
     assert wait_ready(c)["ready"]
+
+
+def _snap(db):
+    a = db.query("SELECT * FROM fato_saidas").sort(["file_id_sf", "doc_id", "origem", "num_item", "cod_item", "cfop",
+                                                    "vl_contabil"], nulls_last=True)
+    b = db.query("SELECT * FROM fato_saidas_conf").sort(["file_id", "doc_line"])
+    return a, b
+
+
+def test_montagem_incremental_igual_a_montar_do_zero(env):
+    """v2.4.3: entra/sai arquivo → só ele é montado/apagado, e nomes/de-para das linhas existentes são atualizados;
+    o resultado é idêntico a montar tudo do zero."""
+    db = env["db"]
+    saidas.ensure(db)
+    fid = db.scalar("SELECT max(id_arquivo) FROM sys_arquivos_importados WHERE tipo_sped = 'ICMS_IPI' AND ativo")
+    forn = db.scalar("SELECT max(cnpj_cpf_fornecedor) FROM fato_saidas WHERE length(cnpj_cpf_fornecedor) = 14")
+    old_nome = db.scalar("SELECT razao_social FROM dim_fornecedor WHERE cnpj_cpf = ?", [forn])
+    db.con.execute("DELETE FROM linhas_contagem WHERE file_id = ?", [fid])           # arquivo sai
+    db.con.execute("UPDATE dim_fornecedor SET razao_social = 'NOME NOVO' WHERE cnpj_cpf = ?", [forn])
+    try:
+        r = saidas.ensure(db)
+        assert r["refeita"] and r["arquivos"] == 0 and r["linhas"] == 12
+        assert db.scalar("SELECT count(*) FROM fato_saidas WHERE file_id_sf = ?", [fid]) == 0
+        assert db.scalar("SELECT count(*) FROM fato_saidas_conf WHERE file_id = ?", [fid]) == 0
+        db._count_lines(fid, "ICMS_IPI")                                              # arquivo volta
+        r = saidas.ensure(db)
+        assert r["refeita"] and r["arquivos"] == 1 and r["linhas"] == 16
+        assert db.scalar("SELECT count(*) FROM fato_saidas WHERE cnpj_cpf_fornecedor = ? "
+                         "AND razao_social_fornecedor <> 'NOME NOVO'", [forn]) == 0
+        inc = _snap(db)
+        saidas.drop(db)
+        assert saidas.ensure(db)["arquivos"] == 4
+        full = _snap(db)
+        assert inc[0].equals(full[0]) and inc[1].equals(full[1])
+    finally:
+        db.con.execute("UPDATE dim_fornecedor SET razao_social = ? WHERE cnpj_cpf = ?", [old_nome, forn])
+        saidas.drop(db)
+        saidas.ensure(db)
+
+
+def test_montagem_interrompida_continua_de_onde_parou(env, monkeypatch):
+    """v2.4.3: cada arquivo é gravado na sua transação — se a montagem parar no meio (falta de memória, programa
+    fechado), o que já foi montado fica salvo e a próxima montagem faz só o que falta."""
+    db = env["db"]
+    saidas.drop(db)
+    real, n = saidas._build_file, []
+
+    def falha_no_terceiro(cur, fid):
+        n.append(fid)
+        if len(n) == 3:
+            raise RuntimeError("Out of Memory (simulado)")
+        real(cur, fid)
+    monkeypatch.setattr(saidas, "_build_file", falha_no_terceiro)
+    with pytest.raises(RuntimeError):
+        saidas.ensure(db)
+    assert db.scalar("SELECT count(*) FROM fato_saidas_arquivos") == 2
+    assert db.scalar("SELECT count(DISTINCT file_id_sf) FROM fato_saidas") == 2
+    monkeypatch.setattr(saidas, "_build_file", real)
+    r = saidas.ensure(db)
+    assert r["arquivos"] == 2 and r["linhas"] == 16
+    assert saidas.request(db)["ready"] is True

@@ -26,7 +26,8 @@ from app.parser import catalog
 
 SAIDAS = "fato_saidas"
 CONF = "fato_saidas_conf"   # conferência nota a nota com os analíticos do arquivo
-VERSION = "1"            # altere ao mudar a lógica desta base
+DONE = "fato_saidas_arquivos"  # arquivos já montados na base de saídas (montagem incremental)
+VERSION = "2"            # altere ao mudar a lógica desta base
 DOC_REGS = ("C100", "C500", "D100", "D500", "D700")
 ANAL_REGS = ("C190", "C590", "D190", "D590", "D730")
 SEM_PART = "SEM PARTICIPANTE"
@@ -133,31 +134,59 @@ def _background(db) -> None:
 
 
 def ensure(db, progress=None) -> dict:
-    """Garante a base de saídas atualizada (refaz só quando os arquivos mudam). Devolve {linhas, segundos, refeita}.
+    """Garante a base de saídas atualizada. Devolve {refeita, linhas, segundos, arquivos}.
     Bloqueia até terminar (a interface usa `request`, que monta em segundo plano).
 
-    A assinatura dos arquivos é lida DEPOIS de obter o write_lock: lida antes, uma importação concluída durante a
-    espera entrava na base, mas não na assinatura gravada — a base pronta era tida como desatualizada e montada de
-    novo (inclusive ao reabrir o programa)."""
-    with db.write_lock:
-        cur = db.cursor()
-        try:
-            sig = _signature(db)
-            if _is_current(cur, sig):
-                return {"refeita": False}
-            t0 = time.perf_counter()
-            _build(cur, progress)
-            cur.execute("INSERT OR REPLACE INTO sys_meta VALUES ('saidas_sig', ?)", [sig])
+    v2.4.3 — montagem ARQUIVO A ARQUIVO e incremental (antes: todos os arquivos de uma vez, numa só transação, o que
+    estourava a memória em bases grandes):
+      * só os arquivos que ainda não estão na base são montados; arquivos que saíram (removidos, substituídos por
+        retificadora, sem linhas) têm só as linhas deles apagadas;
+      * cada arquivo é gravado na sua própria transação — a memória usada é a de um arquivo, e o que já foi
+        montado fica salvo mesmo que o programa seja fechado no meio;
+      * o banco é liberado entre um arquivo e outro (uma importação não espera a montagem inteira);
+      * no fim, nomes de filial/destinatário e o de-para de itens das linhas já existentes são atualizados.
+    A assinatura dos arquivos é lida com o write_lock obtido (v2.4.2)."""
+    t0 = time.perf_counter()
+    prog = progress or (lambda m, f: None)
+    feitos, mudou = 0, False
+    while True:
+        with db.write_lock:
+            cur = db.cursor()
             try:
-                cur.execute("CHECKPOINT")   # grava no arquivo do banco já (o WAL também garante; isto só adianta)
-            except Exception:  # noqa: BLE001 — outra leitura em andamento: o dado já está confirmado no WAL
-                pass
-            if progress:
-                progress("Concluído", 1.0)
-            n = cur.execute(f"SELECT count(*) FROM {SAIDAS}").fetchone()[0]
-            return {"refeita": True, "linhas": int(n), "segundos": round(time.perf_counter() - t0, 2)}
-        finally:
-            cur.close()
+                sig = _signature(db)
+                if _is_current(cur, sig):
+                    break
+                _prepare(cur)
+                alvo = _target_files(cur)
+                montados = {r[0] for r in cur.execute(f"SELECT file_id FROM {DONE}").fetchall()}
+                sair = sorted(montados - set(alvo))
+                if sair:
+                    _remove_files(cur, sair)
+                    mudou = True
+                falta = [f for f in alvo if f not in montados]
+                if not falta:
+                    if mudou:
+                        prog("Atualizando nomes e de-para dos itens", 0.99)
+                        _refresh_dims(cur)
+                    cur.execute("INSERT OR REPLACE INTO sys_meta VALUES ('saidas_sig', ?)", [sig])
+                    try:
+                        cur.execute("CHECKPOINT")   # grava no arquivo do banco já (o WAL também garante)
+                    except Exception:  # noqa: BLE001 — outra leitura em andamento: o dado já está no WAL
+                        pass
+                    break
+                fid = falta[0]
+                total = feitos + len(falta)
+                prog(f"Montando a base de saídas do SPED Fiscal (arquivo {feitos + 1} de {total})",
+                     0.98 * feitos / max(1, total))
+                _build_file(cur, fid)
+                feitos += 1
+                mudou = True
+            finally:
+                cur.close()
+    prog("Concluído", 1.0)
+    n = db.scalar(f"SELECT count(*) FROM {SAIDAS}")
+    return {"refeita": mudou, "linhas": int(n or 0), "arquivos": feitos,
+            "segundos": round(time.perf_counter() - t0, 2)}
 
 
 def conferencia(db, limit: int = 1000) -> dict:
@@ -182,12 +211,15 @@ def drop(db) -> None:
         try:
             cur.execute(f"DROP TABLE IF EXISTS {SAIDAS}")
             cur.execute(f"DROP TABLE IF EXISTS {CONF}")
-            cur.execute("DELETE FROM sys_meta WHERE chave = 'saidas_sig'")
+            cur.execute(f"DROP TABLE IF EXISTS {DONE}")
+            cur.execute("DELETE FROM sys_meta WHERE chave IN ('saidas_sig', 'saidas_ver')")
         finally:
             cur.close()
 
 
-def _build(cur, progress=None) -> None:
+def _file_sqls(fid: int) -> list[str]:
+    """SQL da montagem de UM arquivo (todas as regras são locais ao arquivo)."""
+    fid = int(fid)
     sit = ", ".join(f"'{c}'" for c in config.COD_SIT_EXCLUIDOS)
     docs_in = ", ".join(f"'{r}'" for r in DOC_REGS)
     anal_in = ", ".join(f"'{r}'" for r in ANAL_REGS)
@@ -196,17 +228,19 @@ def _build(cur, progress=None) -> None:
     c170 = lambda fld: "nullif(f[%d], '')" % _p("C170", fld)  # noqa: E731
     fcp_op = _num("nullif(c.f[%d], '')" % _p("C191", "VL_FCP_OP"))
     fcp_st = _num("nullif(c.f[%d], '')" % _p("C191", "VL_FCP_ST"))
+    def child(regs: str) -> str:
+        # filhos dos documentos de saída deste arquivo, lidos direto das linhas (sem materializar a lista de campos)
+        return (f"(SELECT l.file_id, l.line_no, l.doc_line, l.reg, string_split(l.linha, '|') AS f FROM sf_linhas l "
+                f"WHERE l.file_id = {fid} AND l.reg IN ({regs}) AND l.line_no <> l.doc_line "
+                f"AND l.doc_line IN (SELECT doc_line FROM s_doc))")
     sqls = [
-        f"DROP TABLE IF EXISTS {SAIDAS}",
-        f"CREATE TABLE {SAIDAS} AS SELECT * FROM {aggregates.FATO} WHERE FALSE",
         # documentos de saída
         f"""CREATE OR REPLACE TEMP TABLE s_doc AS
         WITH l AS (
             SELECT l.file_id, l.line_no, l.reg, string_split(l.linha, '|') AS f
             FROM sf_linhas l JOIN sys_arquivos_importados a ON a.id_arquivo = l.file_id AND a.ativo
                  AND a.tipo_sped = 'ICMS_IPI'
-            WHERE l.reg IN ({docs_in})
-              AND EXISTS (SELECT 1 FROM linhas_contagem c WHERE c.file_id = l.file_id)
+            WHERE l.file_id = {fid} AND l.reg IN ({docs_in})
         )
         SELECT l.file_id, l.line_no AS doc_line, l.reg AS reg_doc, a.competencia, a.cnpj AS cnpj_filial,
                {_pick(DOC_REGS, 'IND_EMIT')} AS ind_emit, {_pick(DOC_REGS, 'COD_PART')} AS cod_part,
@@ -216,11 +250,6 @@ def _build(cur, progress=None) -> None:
                {_num(_pick(DOC_REGS, 'VL_PIS'))} AS doc_pis, {_num(_pick(DOC_REGS, 'VL_COFINS'))} AS doc_cofins
         FROM l JOIN sys_arquivos_importados a ON a.id_arquivo = l.file_id
         WHERE {_pick(DOC_REGS, 'IND_OPER')} = '1' AND coalesce({_pick(DOC_REGS, 'COD_SIT')}, '00') NOT IN ({sit})""",
-        # filhos dos documentos de saída
-        f"""CREATE OR REPLACE TEMP TABLE s_child AS
-        SELECT l.file_id, l.line_no, l.doc_line, l.reg, string_split(l.linha, '|') AS f
-        FROM sf_linhas l JOIN s_doc d ON d.file_id = l.file_id AND d.doc_line = l.doc_line
-        WHERE l.reg IN ('C170', 'C191', {anal_in}) AND l.line_no <> l.doc_line""",
         # itens (C170)
         f"""CREATE OR REPLACE TEMP TABLE s_item AS
         SELECT file_id, doc_line, line_no, TRY_CAST({c170('NUM_ITEM')} AS BIGINT) AS num_item, {c170('COD_ITEM')} AS cod_item,
@@ -234,7 +263,7 @@ def _build(cur, progress=None) -> None:
                {_num(c170('VL_BC_PIS'))} AS vl_bc_pis, {_num(c170('ALIQ_PIS'))} AS aliq_pis, {_num(c170('VL_PIS'))} AS vl_pis,
                {c170('CST_COFINS')} AS cst_cofins, {_num(c170('VL_BC_COFINS'))} AS vl_bc_cofins,
                {_num(c170('ALIQ_COFINS'))} AS aliq_cofins, {_num(c170('VL_COFINS'))} AS vl_cofins, {c170('COD_CTA')} AS cod_cta
-        FROM s_child WHERE reg = 'C170'""",
+        FROM {child("'C170'")} c""",
         # analíticos + FCP do C191 (filho do C190 imediatamente anterior)
         f"""CREATE OR REPLACE TEMP TABLE s_anal AS
         WITH a AS (
@@ -243,10 +272,10 @@ def _build(cur, progress=None) -> None:
                    {_num(_pick(ANAL_REGS, 'VL_BC_ICMS'))} AS vl_bc_icms, {_num(_pick(ANAL_REGS, 'VL_ICMS'))} AS vl_icms,
                    {_num(_pick(ANAL_REGS, 'VL_BC_ICMS_ST'))} AS vl_bc_icms_st, {_num(_pick(ANAL_REGS, 'VL_ICMS_ST'))} AS vl_icms_st,
                    {_num(_pick(ANAL_REGS, 'VL_IPI'))} AS vl_ipi
-            FROM s_child WHERE reg IN ({anal_in})
+            FROM {child(anal_in)} c
         ), fcp AS (
             SELECT c.file_id, c.doc_line, c.line_no, {fcp_op} AS fcp_op, {fcp_st} AS fcp_st
-            FROM s_child c WHERE c.reg = 'C191'
+            FROM {child("'C191'")} c
         ), fl AS (
             SELECT p.file_id, p.anal_line, sum(fcp.fcp_op) AS fcp_op, sum(fcp.fcp_st) AS fcp_st
             FROM fcp ASOF JOIN (SELECT file_id, line_no AS anal_line FROM a WHERE reg = 'C190') p
@@ -342,8 +371,8 @@ def _build(cur, progress=None) -> None:
         FROM w WINDOW dd AS (PARTITION BY file_id, doc_line)""",
         # carga final com dimensões resolvidas (mesmas colunas da fato de entradas)
         f"""INSERT INTO {SAIDAS} BY NAME
-        WITH part AS (SELECT DISTINCT ON (file_id, cod_part) * FROM sf_part ORDER BY file_id, cod_part),
-        cat AS (SELECT DISTINCT ON (file_id, cod_item) * FROM sf_item_cad ORDER BY file_id, cod_item),
+        WITH part AS (SELECT DISTINCT ON (file_id, cod_part) * FROM sf_part WHERE file_id = {fid} ORDER BY file_id, cod_part),
+        cat AS (SELECT DISTINCT ON (file_id, cod_item) * FROM sf_item_cad WHERE file_id = {fid} ORDER BY file_id, cod_item),
         n AS (
             SELECT l.*, COALESCE(NULLIF(regexp_replace(coalesce(p.cnpj, ''), '\\D', '', 'g'), ''),
                                  NULLIF(regexp_replace(coalesce(p.cpf, ''), '\\D', '', 'g'), ''),
@@ -384,7 +413,7 @@ def _build(cur, progress=None) -> None:
     ]
     # Conferência nota a nota: soma das linhas do relatório x registros analíticos do próprio arquivo (C190/C590/...).
     # Diferença aparece quando o arquivo tem C170 que não fecha com o C190 (ou nota sem analítico).
-    sqls.append(f"""CREATE OR REPLACE TABLE {CONF} AS
+    sqls.append(f"""INSERT INTO {CONF} BY NAME
         WITH a AS (SELECT file_id, doc_line, sum(vl_opr) AS opr, sum(coalesce(vl_bc_icms, 0)) AS bc, sum(coalesce(vl_icms, 0)) AS icms,
                           sum(coalesce(vl_icms_st, 0)) AS st, sum(coalesce(vl_ipi, 0)) AS ipi
                    FROM s_anal GROUP BY ALL),
@@ -392,7 +421,7 @@ def _build(cur, progress=None) -> None:
                           sum(coalesce(vl_icms, 0)) AS icms, sum(coalesce(vl_icms_st, 0)) AS st, sum(coalesce(vl_ipi, 0)) AS ipi,
                           count(*) FILTER (WHERE NOT flag_item_sintetico) AS itens,
                           string_agg(DISTINCT cfop, ', ' ORDER BY cfop) AS cfops
-                   FROM {SAIDAS} GROUP BY ALL)
+                   FROM {SAIDAS} WHERE file_id_sf = {fid} GROUP BY ALL)
         SELECT d.competencia, d.cnpj_filial, d.reg_doc, d.cod_mod, d.num_doc, d.ser AS serie, d.dt_doc, d.chave, f.cfops,
                f.itens, CAST(coalesce(a.opr, 0) AS DOUBLE) AS sped_valor, CAST(f.opr AS DOUBLE) AS rel_valor,
                CAST(coalesce(a.bc, 0) AS DOUBLE) AS sped_bc_icms, CAST(f.bc AS DOUBLE) AS rel_bc_icms,
@@ -402,15 +431,107 @@ def _build(cur, progress=None) -> None:
                a.file_id IS NULL AS sem_analitico, d.file_id, d.doc_line
         FROM f JOIN s_doc d ON d.file_id = f.file_id AND d.doc_line = f.doc_line
         LEFT JOIN a ON a.file_id = f.file_id AND a.doc_line = f.doc_line""")
+    return sqls
+
+
+_TEMPS = ("s_doc", "s_item", "s_anal", "s_item_r", "s_lin", "s_lin2")
+_CONF_DDL = f"""CREATE TABLE IF NOT EXISTS {CONF} (competencia VARCHAR, cnpj_filial VARCHAR, reg_doc VARCHAR,
+    cod_mod VARCHAR, num_doc VARCHAR, serie VARCHAR, dt_doc DATE, chave VARCHAR, cfops VARCHAR, itens BIGINT,
+    sped_valor DOUBLE, rel_valor DOUBLE, sped_bc_icms DOUBLE, rel_bc_icms DOUBLE, sped_icms DOUBLE, rel_icms DOUBLE,
+    sped_icms_st DOUBLE, rel_icms_st DOUBLE, sped_ipi DOUBLE, rel_ipi DOUBLE, sem_analitico BOOLEAN, file_id BIGINT,
+    doc_line BIGINT)"""
+
+
+def _prepare(cur) -> None:
+    """Cria as tabelas da base de saídas; se a versão da lógica mudou (ou a base veio da montagem global da v2.4.2 ou
+    anterior), descarta tudo para remontar arquivo a arquivo."""
+    ver = f"{VERSION}|{aggregates.FATO_VERSION}"
+    old = cur.execute("SELECT valor FROM sys_meta WHERE chave = 'saidas_ver'").fetchone()
+    if not old or old[0] != ver:
+        for t in (SAIDAS, CONF, DONE):
+            cur.execute(f"DROP TABLE IF EXISTS {t}")
+    cur.execute(f"CREATE TABLE IF NOT EXISTS {SAIDAS} AS SELECT * FROM {aggregates.FATO} WHERE FALSE")
+    cur.execute(_CONF_DDL)
+    cur.execute(f"CREATE TABLE IF NOT EXISTS {DONE} (file_id BIGINT PRIMARY KEY, linhas BIGINT)")
+    cur.execute("INSERT OR REPLACE INTO sys_meta VALUES ('saidas_ver', ?)", [ver])
+
+
+def _target_files(cur) -> list[int]:
+    return [r[0] for r in cur.execute(
+        "SELECT a.id_arquivo FROM sys_arquivos_importados a WHERE a.ativo AND a.tipo_sped = 'ICMS_IPI' "
+        "AND EXISTS (SELECT 1 FROM linhas_contagem c WHERE c.file_id = a.id_arquivo) "
+        "ORDER BY a.competencia, a.id_arquivo").fetchall()]
+
+
+def _remove_files(cur, fids: list[int]) -> None:
+    ids = ", ".join(str(int(f)) for f in fids)
     cur.execute("BEGIN TRANSACTION")
     try:
-        for i, s in enumerate(sqls):
-            if progress:
-                progress("Montando a base de saídas do SPED Fiscal", i / len(sqls))
-            cur.execute(s)
+        cur.execute(f"DELETE FROM {SAIDAS} WHERE file_id_sf IN ({ids})")
+        cur.execute(f"DELETE FROM {CONF} WHERE file_id IN ({ids})")
+        cur.execute(f"DELETE FROM {DONE} WHERE file_id IN ({ids})")
         cur.execute("COMMIT")
     except Exception:
         cur.execute("ROLLBACK")
         raise
-    for t in ("s_doc", "s_child", "s_item", "s_anal", "s_item_r", "s_lin", "s_lin2"):
-        cur.execute(f"DROP TABLE IF EXISTS {t}")
+
+
+def _build_file(cur, fid: int) -> None:
+    """Monta as saídas de um arquivo numa transação própria (tudo ou nada para aquele arquivo)."""
+    cur.execute("BEGIN TRANSACTION")
+    try:
+        cur.execute(f"DELETE FROM {SAIDAS} WHERE file_id_sf = {int(fid)}")
+        cur.execute(f"DELETE FROM {CONF} WHERE file_id = {int(fid)}")
+        for sql in _file_sqls(fid):
+            cur.execute(sql)
+        cur.execute(f"INSERT OR REPLACE INTO {DONE} SELECT {int(fid)}, count(*) FROM {SAIDAS} "
+                    f"WHERE file_id_sf = {int(fid)}")
+        cur.execute("COMMIT")
+    except Exception:
+        cur.execute("ROLLBACK")
+        raise
+    finally:
+        for t in _TEMPS:
+            cur.execute(f"DROP TABLE IF EXISTS {t}")
+
+
+def _refresh_dims(cur) -> None:
+    """Atualiza nas linhas já montadas o que vem de cadastros globais (nome/UF da filial, razão social/UF do
+    destinatário, de-para de itens), que podem mudar quando entram outros arquivos — mesmo resultado de montar tudo
+    de novo, sem montar. Só as linhas com valor diferente são regravadas."""
+    steps = [
+        f"""CREATE OR REPLACE TEMP TABLE _d AS
+            SELECT k.cnpj_filial, df.nome_filial, df.uf_filial, df.raiz_cnpj
+            FROM (SELECT DISTINCT cnpj_filial FROM {SAIDAS}) k LEFT JOIN dim_filial df ON df.cnpj_filial = k.cnpj_filial""",
+        f"""UPDATE {SAIDAS} s SET nome_filial = d.nome_filial, uf_filial = d.uf_filial, raiz_cnpj_filial = d.raiz_cnpj
+            FROM _d d WHERE s.cnpj_filial = d.cnpj_filial AND (s.nome_filial IS DISTINCT FROM d.nome_filial
+              OR s.uf_filial IS DISTINCT FROM d.uf_filial OR s.raiz_cnpj_filial IS DISTINCT FROM d.raiz_cnpj)""",
+        f"""CREATE OR REPLACE TEMP TABLE _d AS
+            SELECT k.forn, k.nome_part,
+                   coalesce(fo.razao_social, k.nome_part, CASE WHEN k.forn = '{SEM_PART}'
+                            THEN 'SEM PARTICIPANTE (CONSUMIDOR FINAL)' END) AS razao, fo.uf
+            FROM (SELECT DISTINCT cnpj_cpf_fornecedor AS forn, nome_part_na_data AS nome_part FROM {SAIDAS}) k
+            LEFT JOIN dim_fornecedor fo ON fo.cnpj_cpf = k.forn""",
+        f"""UPDATE {SAIDAS} s SET razao_social_fornecedor = d.razao, uf_fornecedor = d.uf
+            FROM _d d WHERE s.cnpj_cpf_fornecedor = d.forn AND s.nome_part_na_data IS NOT DISTINCT FROM d.nome_part
+              AND (s.razao_social_fornecedor IS DISTINCT FROM d.razao OR s.uf_fornecedor IS DISTINCT FROM d.uf)""",
+        f"""CREATE OR REPLACE TEMP TABLE _d AS
+            SELECT k.cnpj_filial, k.cod_item, k.cod_ncm, coalesce(dp.cod_atual, k.cod_item) AS unif,
+                   coalesce(k.cod_ncm, '') || '|' || coalesce(dp.cod_atual, k.cod_item) AS chave
+            FROM (SELECT DISTINCT cnpj_filial, cod_item, cod_ncm FROM {SAIDAS}) k
+            LEFT JOIN dim_item_depara dp ON dp.cnpj_filial = k.cnpj_filial AND dp.cod_ant = k.cod_item""",
+        f"""UPDATE {SAIDAS} s SET cod_item_unificado = d.unif, chave_item_global = d.chave
+            FROM _d d WHERE s.cnpj_filial = d.cnpj_filial AND s.cod_item IS NOT DISTINCT FROM d.cod_item
+              AND s.cod_ncm IS NOT DISTINCT FROM d.cod_ncm
+              AND (s.cod_item_unificado IS DISTINCT FROM d.unif OR s.chave_item_global IS DISTINCT FROM d.chave)""",
+    ]
+    cur.execute("BEGIN TRANSACTION")
+    try:
+        for sql in steps:
+            cur.execute(sql)
+        cur.execute("COMMIT")
+    except Exception:
+        cur.execute("ROLLBACK")
+        raise
+    finally:
+        cur.execute("DROP TABLE IF EXISTS _d")
