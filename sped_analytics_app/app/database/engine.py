@@ -17,6 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable
 
+import functools
+
 import duckdb
 import polars as pl
 
@@ -108,6 +110,21 @@ class ImportSummary:
         return sum(1 for r in self.resultados if r.acao == acao)
 
 
+def _long_op(fn):
+    """Marca a operação como em andamento (importar, indexar, reconsolidar, remover, restaurar): enquanto houver
+    alguma, a base de saídas não começa a ser montada (evita montar no meio de uma importação e ter de refazer)."""
+    @functools.wraps(fn)
+    def wrapper(self, *a, **k):
+        with self._busy_lock:
+            self._busy += 1
+        try:
+            return fn(self, *a, **k)
+        finally:
+            with self._busy_lock:
+                self._busy -= 1
+    return wrapper
+
+
 class SpedDatabase:
     def __init__(self, db_path: str | Path | None = None, parquet_dir: str | Path | None = None):
         config.ensure_dirs()
@@ -116,6 +133,8 @@ class SpedDatabase:
         self.parquet_dir.mkdir(parents=True, exist_ok=True)
         self.write_lock = threading.RLock()
         self._session_lock = threading.Lock()
+        self._busy_lock = threading.Lock()
+        self._busy = 0
         self.needs_rebuild = False
         self.con = self._connect()
         self._init_schema()
@@ -130,6 +149,11 @@ class SpedDatabase:
         con.execute(f"SET temp_directory = '{str(config.TEMP_DIR).replace(chr(39), '')}'")
         con.execute("SET preserve_insertion_order = false")
         return con
+
+    @property
+    def busy(self) -> bool:
+        """Há importação/indexação/reconsolidação/remoção/restauração em andamento."""
+        return self._busy > 0
 
     def cursor(self) -> duckdb.DuckDBPyConnection:
         """Cursor independente (seguro para leitura concorrente a partir de outras threads)."""
@@ -204,6 +228,7 @@ class SpedDatabase:
                          [arquivo, acao, mensagem])
 
     # ------------------------------------------------------------------ importação
+    @_long_op
     def import_paths(self, paths: Iterable[str | Path], progress: Callable[[str, float], None] | None = None,
                      workers: int | None = None, reconsolidar: bool = True) -> ImportSummary:
         t0 = time.perf_counter()
@@ -433,6 +458,7 @@ class SpedDatabase:
         return [{"id": r[0], "tipo": r[1], "caminho": r[2], "hash": r[3], "competencia": r[4], "cnpj": r[5],
                  "tamanho": r[6], "encontrado": bool(r[2]) and Path(r[2]).is_file()} for r in rows]
 
+    @_long_op
     def index_lines(self, progress: Callable[[str, float], None] | None = None, workers: int | None = None,
                     pastas: list[str] | None = None) -> dict:
         """Guarda as linhas originais dos arquivos importados antes desta funcionalidade, lendo de novo os TXT:
@@ -581,6 +607,7 @@ class SpedDatabase:
         ) x WHERE x.competencia NOT IN (SELECT competencia FROM _scope)
         RETURNING competencia"""
 
+    @_long_op
     def rebuild_fato(self, competencias: list[str] | None = None,
                      progress: Callable[[str, float], None] | None = None) -> dict:
         """(Re)consolida a tabela fato e as agregadas para as competências informadas (None = todas).
@@ -642,6 +669,7 @@ class SpedDatabase:
         finally:
             cur.close()
 
+    @_long_op
     def remove_files(self, file_ids: list[int], reconsolidar: bool = True) -> list[str]:
         comps: set[str] = set()
         with self.write_lock:
@@ -667,6 +695,7 @@ class SpedDatabase:
             return self.rebuild_fato(sorted(comps))["competencias"]
         return sorted(comps)
 
+    @_long_op
     def remove_competencias(self, competencias: list[str], tipo: str | None = None,
                             cnpjs: list[str] | None = None) -> list[str]:
         sql = "SELECT id_arquivo FROM sys_arquivos_importados WHERE competencia IN (SELECT unnest(?))"
@@ -764,6 +793,7 @@ class SpedDatabase:
                         z.write(p, f"parquet_store/{p.relative_to(self.parquet_dir)}")
         return dest
 
+    @_long_op
     def restore(self, src: str | Path) -> None:
         src = Path(src)
         with zipfile.ZipFile(src) as z:

@@ -78,7 +78,10 @@ def _is_current(cur, sig: str) -> bool:
 
 
 # Montagem em segundo plano (usada pela interface): a requisição nunca fica presa esperando a montagem.
-_BG = {"running": False, "frac": 0.0, "msg": "", "error": None}
+# failed_sig: assinatura dos arquivos quando a última montagem falhou — com os mesmos arquivos, não recomeça sozinha
+# (antes, cada consulta da tela recomeçava a montagem do zero, em ciclo); recomeça com "Tentar novamente" (retry)
+# ou quando entram/saem arquivos.
+_BG = {"running": False, "frac": 0.0, "msg": "", "error": None, "failed_sig": None}
 _BG_LOCK = threading.Lock()
 
 
@@ -93,10 +96,24 @@ def request(db) -> dict:
     finally:
         cur.close()
     with _BG_LOCK:
+        if _BG["running"]:
+            return {"ready": False, "building": True, "frac": _BG["frac"], "msg": _BG["msg"], "error": None}
+        if getattr(db, "busy", False):
+            # importação (ou outra operação longa) em andamento: espera terminar para montar uma vez só
+            return {"ready": False, "building": True, "frac": 0.0, "error": None,
+                    "msg": "Aguardando a importação/operação em andamento terminar…"}
+        if _BG["error"] and _BG["failed_sig"] == sig:
+            return {"ready": False, "building": False, "frac": 0.0, "msg": "", "error": _BG["error"]}
+        _BG.update(running=True, frac=0.0, msg="Aguardando outra operação terminar…", error=None, failed_sig=None)
+        threading.Thread(target=_background, args=(db,), daemon=True, name="saidas").start()
+        return {"ready": False, "building": True, "frac": 0.0, "msg": _BG["msg"], "error": None}
+
+
+def retry() -> None:
+    """Libera uma nova tentativa depois de uma falha (botão "Tentar novamente")."""
+    with _BG_LOCK:
         if not _BG["running"]:
-            _BG.update(running=True, frac=0.0, msg="Aguardando outra operação terminar…", error=None)
-            threading.Thread(target=_background, args=(db,), daemon=True, name="saidas").start()
-        return {"ready": False, "building": True, "frac": _BG["frac"], "msg": _BG["msg"], "error": _BG["error"]}
+            _BG.update(error=None, failed_sig=None)
 
 
 def _background(db) -> None:
@@ -105,7 +122,11 @@ def _background(db) -> None:
     try:
         ensure(db, prog)
     except Exception as e:  # noqa: BLE001
-        _BG["error"] = f"{type(e).__name__}: {e}"
+        try:
+            failed = _signature(db)
+        except Exception:  # noqa: BLE001
+            failed = None
+        _BG.update(error=f"{type(e).__name__}: {e}", failed_sig=failed)
     finally:
         with _BG_LOCK:
             _BG["running"] = False
@@ -113,16 +134,26 @@ def _background(db) -> None:
 
 def ensure(db, progress=None) -> dict:
     """Garante a base de saídas atualizada (refaz só quando os arquivos mudam). Devolve {linhas, segundos, refeita}.
-    Bloqueia até terminar (a interface usa `request`, que monta em segundo plano)."""
-    sig = _signature(db)
+    Bloqueia até terminar (a interface usa `request`, que monta em segundo plano).
+
+    A assinatura dos arquivos é lida DEPOIS de obter o write_lock: lida antes, uma importação concluída durante a
+    espera entrava na base, mas não na assinatura gravada — a base pronta era tida como desatualizada e montada de
+    novo (inclusive ao reabrir o programa)."""
     with db.write_lock:
         cur = db.cursor()
         try:
+            sig = _signature(db)
             if _is_current(cur, sig):
                 return {"refeita": False}
             t0 = time.perf_counter()
             _build(cur, progress)
             cur.execute("INSERT OR REPLACE INTO sys_meta VALUES ('saidas_sig', ?)", [sig])
+            try:
+                cur.execute("CHECKPOINT")   # grava no arquivo do banco já (o WAL também garante; isto só adianta)
+            except Exception:  # noqa: BLE001 — outra leitura em andamento: o dado já está confirmado no WAL
+                pass
+            if progress:
+                progress("Concluído", 1.0)
             n = cur.execute(f"SELECT count(*) FROM {SAIDAS}").fetchone()[0]
             return {"refeita": True, "linhas": int(n), "segundos": round(time.perf_counter() - t0, 2)}
         finally:

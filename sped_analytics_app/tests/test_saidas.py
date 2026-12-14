@@ -168,3 +168,83 @@ def test_montagem_em_segundo_plano_nao_trava_a_interface(env):
         th.join()
     assert wait_ready(c)["ready"]
     assert c.post("/api/report", json={"base": "saidas", "rows": ["cfop"], "metrics": ["vl_contabil"]}).status_code == 200
+
+
+def test_importacao_durante_a_espera_nao_obriga_a_remontar(env):
+    """v2.4.2: a assinatura dos arquivos é lida depois de obter o banco. Antes, um arquivo que terminava de importar
+    enquanto a montagem esperava entrava na base, mas não na assinatura: a base pronta era tida como desatualizada
+    e montada de novo (também ao reabrir o programa)."""
+    import threading
+    import time
+    db = env["db"]
+    f1, f2 = [r[0] for r in db.con.execute("SELECT id_arquivo FROM sys_arquivos_importados "
+                                             "WHERE tipo_sped = 'ICMS_IPI' AND ativo ORDER BY 1 LIMIT 2").fetchall()]
+    for f in (f1, f2):
+        db.con.execute("DELETE FROM linhas_contagem WHERE file_id = ?", [f])     # dois arquivos "fora"
+    assert saidas.ensure(db)["linhas"] == 8
+    db._count_lines(f1, "ICMS_IPI")                                             # 1º arquivo "importado"
+    db.write_lock.acquire()                                                     # 2º arquivo importando
+    out = {}
+    th = threading.Thread(target=lambda: out.update(saidas.ensure(db)))
+    th.start()
+    time.sleep(0.3)                                                             # montagem esperando o banco
+    db._count_lines(f2, "ICMS_IPI")                                             # 2º arquivo concluído
+    db.write_lock.release()
+    th.join(30)
+    assert out["refeita"] and out["linhas"] == 16
+    assert saidas.request(db)["ready"] is True
+    assert saidas.ensure(db)["refeita"] is False
+
+
+def test_falha_na_montagem_nao_recomeca_em_ciclo(env, monkeypatch):
+    """v2.4.2: se a montagem falha, as consultas seguintes não a recomeçam do zero sozinhas (antes: ciclo infinito);
+    "Tentar novamente" (/api/saidas/retry) recomeça."""
+    import time
+    c, db = env["c"], env["db"]
+    wait_ready(c)
+    calls = []
+    real = saidas._build
+
+    def boom(cur, progress=None):
+        calls.append(1)
+        raise RuntimeError("Out of Memory (simulado)")
+    monkeypatch.setattr(saidas, "_build", boom)
+    db.con.execute("DELETE FROM sys_meta WHERE chave = 'saidas_sig'")
+    try:
+        c.get("/api/saidas/status")
+        for _ in range(100):
+            st = c.get("/api/saidas/status").json()
+            if st.get("error"):
+                break
+            time.sleep(0.05)
+        assert "Out of Memory" in st["error"] and st["building"] is False
+        for _ in range(5):
+            assert c.get("/api/saidas/status").json()["error"]
+            assert c.post("/api/report", json={"base": "saidas", "rows": ["cfop"],
+                                               "metrics": ["vl_contabil"]}).status_code == 409
+        time.sleep(0.2)
+        assert len(calls) == 1
+        monkeypatch.setattr(saidas, "_build", real)
+        assert c.post("/api/saidas/retry").status_code == 200
+        assert wait_ready(c)["ready"]
+    finally:
+        monkeypatch.setattr(saidas, "_build", real)
+        saidas.retry()
+
+
+def test_nao_monta_durante_importacao(env, monkeypatch):
+    """v2.4.2: com importação em andamento, a montagem espera ela terminar (monta uma vez só, no fim)."""
+    c, db = env["c"], env["db"]
+    wait_ready(c)
+    db.con.execute("DELETE FROM sys_meta WHERE chave = 'saidas_sig'")
+    started = []
+    monkeypatch.setattr(saidas, "_background", lambda d: started.append(1))
+    db._busy += 1
+    try:
+        st = c.get("/api/saidas/status").json()
+        assert st["ready"] is False and st["building"] and "Aguardando a importação" in st["msg"] and not started
+    finally:
+        db._busy -= 1
+        monkeypatch.undo()
+        saidas._BG["running"] = False
+    assert wait_ready(c)["ready"]

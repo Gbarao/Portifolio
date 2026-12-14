@@ -68,6 +68,7 @@ export function ReportPage() {
   const gf: GlobalFilters = saidas ? (rp.gfSaidas ?? {}) : state.gf
   const base = useMemo(() => ({ gf, rules, base: rp.base ?? 'entradas' }), [gf, rules, rp.base])
   // base de saídas: montada em segundo plano; enquanto isso, barra de progresso (nenhuma consulta fica presa)
+  const [retry, setRetry] = useState(0)
   const [sst, setSst] = useState<{ ready: boolean; frac?: number; msg?: string; error?: string | null } | null>(null)
   useEffect(() => {
     if (!saidas) return
@@ -79,7 +80,7 @@ export function ReportPage() {
     }).catch(() => { if (alive) t = window.setTimeout(poll, 2000) })
     setSst(null); poll()
     return () => { alive = false; window.clearTimeout(t) }
-  }, [saidas, dataVersion])
+  }, [saidas, dataVersion, retry])
   const saidasReady = !saidas || !!sst?.ready
   const [optSaidas, setOptSaidas] = useState<Options | null>(null)
   useEffect(() => { if (saidas && saidasReady) api.get<Options>('/api/options?base=saidas').then(setOptSaidas).catch(() => {}) }, [saidas, saidasReady, dataVersion])
@@ -346,11 +347,14 @@ export function ReportPage() {
               {!saidasReady ? (
                 <Card className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
                   <div className="text-[14px] font-medium">{sst?.error ? 'Não foi possível montar a base de saídas' : 'Montando a base de saídas do SPED Fiscal…'}</div>
-                  {sst?.error ? <div className="max-w-lg text-[12.5px] text-bad">{sst.error}</div> : (
+                  {sst?.error ? (<>
+                    <div className="max-w-lg text-[12.5px] text-bad">{sst.error}</div>
+                    <Button size="sm" onClick={() => { setSst(null); api.post('/api/saidas/retry', {}).then(() => setRetry((n) => n + 1)).catch((e: any) => toast.error(e.message)) }}>Tentar novamente</Button>
+                  </>) : (
                     <>
                       <Progress value={Math.max(0.03, sst?.frac ?? 0)} className="h-2 w-[320px]" />
                       <div className="text-[12.5px] text-muted">{sst?.msg || 'Iniciando…'} · {Math.round((sst?.frac ?? 0) * 100)}%</div>
-                      <div className="max-w-lg text-[12px] text-muted">Feito uma vez (e de novo só quando entram ou saem arquivos). As outras telas continuam funcionando enquanto isso.</div>
+                      <div className="max-w-lg text-[12px] text-muted">Feito uma vez (e de novo só quando entram ou saem arquivos). As outras telas continuam funcionando enquanto isso; não feche o programa até terminar.</div>
                     </>
                   )}
                 </Card>

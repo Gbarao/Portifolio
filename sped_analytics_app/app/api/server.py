@@ -32,7 +32,7 @@ from app.exporter import excel_writer
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 EXPORT_DIR = config.DATA_DIR / "exports"
 UPLOAD_DIR = config.DATA_DIR / "uploads"
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.4.2"
 STATE_VERSION = 3
 
 
@@ -202,6 +202,11 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
 
     @api.get("/api/saidas/status")
     def saidas_status():
+        return _json({**saidas.status(db), **saidas.request(db)})
+
+    @api.post("/api/saidas/retry")
+    def saidas_retry():
+        saidas.retry()
         return _json({**saidas.status(db), **saidas.request(db)})
 
     @api.get("/api/saidas/conferencia")
