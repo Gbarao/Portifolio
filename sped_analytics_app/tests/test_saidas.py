@@ -205,7 +205,7 @@ def test_falha_na_montagem_nao_recomeca_em_ciclo(env, monkeypatch):
     calls = []
     real = saidas._build_file
 
-    def boom(cur, fid):
+    def boom(cur, fids):
         calls.append(1)
         raise RuntimeError("Out of Memory (simulado)")
     monkeypatch.setattr(saidas, "_build_file", boom)
@@ -295,11 +295,12 @@ def test_montagem_interrompida_continua_de_onde_parou(env, monkeypatch):
     saidas.drop(db)
     real, n = saidas._build_file, []
 
-    def falha_no_terceiro(cur, fid):
-        n.append(fid)
+    def falha_no_terceiro(cur, fids):
+        n.append(fids)
         if len(n) == 3:
             raise RuntimeError("Out of Memory (simulado)")
-        real(cur, fid)
+        real(cur, fids)
+    monkeypatch.setattr(saidas, "_batch_budget", lambda cur: 1)                  # um arquivo por lote
     monkeypatch.setattr(saidas, "_build_file", falha_no_terceiro)
     with pytest.raises(RuntimeError):
         saidas.ensure(db)
@@ -309,3 +310,24 @@ def test_montagem_interrompida_continua_de_onde_parou(env, monkeypatch):
     r = saidas.ensure(db)
     assert r["arquivos"] == 2 and r["linhas"] == 16
     assert saidas.request(db)["ready"] is True
+
+
+def test_lotes_pela_memoria_e_recuo_para_um_arquivo(env, monkeypatch):
+    """v2.4.3: arquivos montados em lotes pelo orçamento de memória; se o lote estourar a memória, segue um por vez."""
+    import duckdb
+    db = env["db"]
+    saidas.drop(db)
+    real, lotes = saidas._build_file, []
+
+    def oom_em_lote(cur, fids):
+        lotes.append(list(fids))
+        if len(fids) > 1:
+            raise duckdb.OutOfMemoryException("Out of Memory Error (simulado)")
+        real(cur, fids)
+    monkeypatch.setattr(saidas, "_build_file", oom_em_lote)
+    r = saidas.ensure(db)
+    assert len(lotes[0]) == 4 and all(len(x) == 1 for x in lotes[1:]) and len(lotes) == 5
+    assert r["arquivos"] == 4 and r["linhas"] == 16
+    monkeypatch.setattr(saidas, "_build_file", real)
+    saidas.drop(db)
+    assert saidas.ensure(db)["linhas"] == 16

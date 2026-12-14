@@ -20,6 +20,8 @@ from __future__ import annotations
 import threading
 import time
 
+import duckdb
+
 from app import config
 from app.database import aggregates
 from app.parser import catalog
@@ -137,18 +139,19 @@ def ensure(db, progress=None) -> dict:
     """Garante a base de saídas atualizada. Devolve {refeita, linhas, segundos, arquivos}.
     Bloqueia até terminar (a interface usa `request`, que monta em segundo plano).
 
-    v2.4.3 — montagem ARQUIVO A ARQUIVO e incremental (antes: todos os arquivos de uma vez, numa só transação, o que
-    estourava a memória em bases grandes):
+    v2.4.3 — montagem em LOTES DE ARQUIVOS e incremental (antes: todos os arquivos de uma vez, numa só transação, o
+    que estourava a memória em bases grandes). O lote é dimensionado pelo limite de memória do DuckDB; se ainda
+    assim faltar memória, segue um arquivo por vez:
       * só os arquivos que ainda não estão na base são montados; arquivos que saíram (removidos, substituídos por
         retificadora, sem linhas) têm só as linhas deles apagadas;
-      * cada arquivo é gravado na sua própria transação — a memória usada é a de um arquivo, e o que já foi
-        montado fica salvo mesmo que o programa seja fechado no meio;
-      * o banco é liberado entre um arquivo e outro (uma importação não espera a montagem inteira);
+      * cada lote é gravado na sua própria transação — a memória usada é a do lote, e o que já foi montado fica
+        salvo mesmo que o programa seja fechado no meio;
+      * o banco é liberado entre um lote e outro (uma importação não espera a montagem inteira);
       * no fim, nomes de filial/destinatário e o de-para de itens das linhas já existentes são atualizados.
     A assinatura dos arquivos é lida com o write_lock obtido (v2.4.2)."""
     t0 = time.perf_counter()
     prog = progress or (lambda m, f: None)
-    feitos, mudou = 0, False
+    feitos, mudou, um_por_vez = 0, False, False
     while True:
         with db.write_lock:
             cur = db.cursor()
@@ -174,12 +177,19 @@ def ensure(db, progress=None) -> dict:
                     except Exception:  # noqa: BLE001 — outra leitura em andamento: o dado já está no WAL
                         pass
                     break
-                fid = falta[0]
+                lote = [falta[0]] if um_por_vez else _plan_batches(cur, falta)
                 total = feitos + len(falta)
-                prog(f"Montando a base de saídas do SPED Fiscal (arquivo {feitos + 1} de {total})",
+                faixa = f"{feitos + 1}" if len(lote) == 1 else f"{feitos + 1} a {feitos + len(lote)}"
+                prog(f"Montando a base de saídas do SPED Fiscal (arquivos {faixa} de {total})",
                      0.98 * feitos / max(1, total))
-                _build_file(cur, fid)
-                feitos += 1
+                try:
+                    _build_file(cur, lote)
+                except duckdb.OutOfMemoryException:
+                    if len(lote) == 1:
+                        raise
+                    um_por_vez = True            # lote grande demais para a memória: segue arquivo a arquivo
+                    continue
+                feitos += len(lote)
                 mudou = True
             finally:
                 cur.close()
@@ -217,9 +227,9 @@ def drop(db) -> None:
             cur.close()
 
 
-def _file_sqls(fid: int) -> list[str]:
-    """SQL da montagem de UM arquivo (todas as regras são locais ao arquivo)."""
-    fid = int(fid)
+def _file_sqls(fids: list[int]) -> list[str]:
+    """SQL da montagem de um LOTE de arquivos (todas as regras são locais a cada arquivo)."""
+    ids = ", ".join(str(int(f)) for f in fids)
     sit = ", ".join(f"'{c}'" for c in config.COD_SIT_EXCLUIDOS)
     docs_in = ", ".join(f"'{r}'" for r in DOC_REGS)
     anal_in = ", ".join(f"'{r}'" for r in ANAL_REGS)
@@ -231,8 +241,8 @@ def _file_sqls(fid: int) -> list[str]:
     def child(regs: str) -> str:
         # filhos dos documentos de saída deste arquivo, lidos direto das linhas (sem materializar a lista de campos)
         return (f"(SELECT l.file_id, l.line_no, l.doc_line, l.reg, string_split(l.linha, '|') AS f FROM sf_linhas l "
-                f"WHERE l.file_id = {fid} AND l.reg IN ({regs}) AND l.line_no <> l.doc_line "
-                f"AND l.doc_line IN (SELECT doc_line FROM s_doc))")
+                f"WHERE l.file_id IN ({ids}) AND l.reg IN ({regs}) AND l.line_no <> l.doc_line "
+                f"AND EXISTS (SELECT 1 FROM s_doc d WHERE d.file_id = l.file_id AND d.doc_line = l.doc_line))")
     sqls = [
         # documentos de saída
         f"""CREATE OR REPLACE TEMP TABLE s_doc AS
@@ -240,7 +250,7 @@ def _file_sqls(fid: int) -> list[str]:
             SELECT l.file_id, l.line_no, l.reg, string_split(l.linha, '|') AS f
             FROM sf_linhas l JOIN sys_arquivos_importados a ON a.id_arquivo = l.file_id AND a.ativo
                  AND a.tipo_sped = 'ICMS_IPI'
-            WHERE l.file_id = {fid} AND l.reg IN ({docs_in})
+            WHERE l.file_id IN ({ids}) AND l.reg IN ({docs_in})
         )
         SELECT l.file_id, l.line_no AS doc_line, l.reg AS reg_doc, a.competencia, a.cnpj AS cnpj_filial,
                {_pick(DOC_REGS, 'IND_EMIT')} AS ind_emit, {_pick(DOC_REGS, 'COD_PART')} AS cod_part,
@@ -371,8 +381,8 @@ def _file_sqls(fid: int) -> list[str]:
         FROM w WINDOW dd AS (PARTITION BY file_id, doc_line)""",
         # carga final com dimensões resolvidas (mesmas colunas da fato de entradas)
         f"""INSERT INTO {SAIDAS} BY NAME
-        WITH part AS (SELECT DISTINCT ON (file_id, cod_part) * FROM sf_part WHERE file_id = {fid} ORDER BY file_id, cod_part),
-        cat AS (SELECT DISTINCT ON (file_id, cod_item) * FROM sf_item_cad WHERE file_id = {fid} ORDER BY file_id, cod_item),
+        WITH part AS (SELECT DISTINCT ON (file_id, cod_part) * FROM sf_part WHERE file_id IN ({ids}) ORDER BY file_id, cod_part),
+        cat AS (SELECT DISTINCT ON (file_id, cod_item) * FROM sf_item_cad WHERE file_id IN ({ids}) ORDER BY file_id, cod_item),
         n AS (
             SELECT l.*, COALESCE(NULLIF(regexp_replace(coalesce(p.cnpj, ''), '\\D', '', 'g'), ''),
                                  NULLIF(regexp_replace(coalesce(p.cpf, ''), '\\D', '', 'g'), ''),
@@ -408,8 +418,7 @@ def _file_sqls(fid: int) -> list[str]:
         FROM n
         LEFT JOIN dim_filial df ON df.cnpj_filial = n.cnpj_filial
         LEFT JOIN dim_fornecedor fo ON fo.cnpj_cpf = n.forn
-        LEFT JOIN dim_item_depara dp ON dp.cnpj_filial = n.cnpj_filial AND dp.cod_ant = n.cod_item
-        ORDER BY n.competencia, n.cnpj_filial, n.forn, n.cod_item""",
+        LEFT JOIN dim_item_depara dp ON dp.cnpj_filial = n.cnpj_filial AND dp.cod_ant = n.cod_item""",
     ]
     # Conferência nota a nota: soma das linhas do relatório x registros analíticos do próprio arquivo (C190/C590/...).
     # Diferença aparece quando o arquivo tem C170 que não fecha com o C190 (ou nota sem analítico).
@@ -421,7 +430,7 @@ def _file_sqls(fid: int) -> list[str]:
                           sum(coalesce(vl_icms, 0)) AS icms, sum(coalesce(vl_icms_st, 0)) AS st, sum(coalesce(vl_ipi, 0)) AS ipi,
                           count(*) FILTER (WHERE NOT flag_item_sintetico) AS itens,
                           string_agg(DISTINCT cfop, ', ' ORDER BY cfop) AS cfops
-                   FROM {SAIDAS} WHERE file_id_sf = {fid} GROUP BY ALL)
+                   FROM {SAIDAS} WHERE file_id_sf IN ({ids}) GROUP BY ALL)
         SELECT d.competencia, d.cnpj_filial, d.reg_doc, d.cod_mod, d.num_doc, d.ser AS serie, d.dt_doc, d.chave, f.cfops,
                f.itens, CAST(coalesce(a.opr, 0) AS DOUBLE) AS sped_valor, CAST(f.opr AS DOUBLE) AS rel_valor,
                CAST(coalesce(a.bc, 0) AS DOUBLE) AS sped_bc_icms, CAST(f.bc AS DOUBLE) AS rel_bc_icms,
@@ -476,16 +485,17 @@ def _remove_files(cur, fids: list[int]) -> None:
         raise
 
 
-def _build_file(cur, fid: int) -> None:
-    """Monta as saídas de um arquivo numa transação própria (tudo ou nada para aquele arquivo)."""
+def _build_file(cur, fids: list[int]) -> None:
+    """Monta as saídas de um lote de arquivos numa transação própria (tudo ou nada para o lote)."""
+    ids = ", ".join(str(int(f)) for f in fids)
     cur.execute("BEGIN TRANSACTION")
     try:
-        cur.execute(f"DELETE FROM {SAIDAS} WHERE file_id_sf = {int(fid)}")
-        cur.execute(f"DELETE FROM {CONF} WHERE file_id = {int(fid)}")
-        for sql in _file_sqls(fid):
+        cur.execute(f"DELETE FROM {SAIDAS} WHERE file_id_sf IN ({ids})")
+        cur.execute(f"DELETE FROM {CONF} WHERE file_id IN ({ids})")
+        for sql in _file_sqls(fids):
             cur.execute(sql)
-        cur.execute(f"INSERT OR REPLACE INTO {DONE} SELECT {int(fid)}, count(*) FROM {SAIDAS} "
-                    f"WHERE file_id_sf = {int(fid)}")
+        cur.execute(f"""INSERT OR REPLACE INTO {DONE}
+            SELECT t.f, (SELECT count(*) FROM {SAIDAS} s WHERE s.file_id_sf = t.f) FROM unnest([{ids}]) t(f)""")
         cur.execute("COMMIT")
     except Exception:
         cur.execute("ROLLBACK")
@@ -493,6 +503,38 @@ def _build_file(cur, fid: int) -> None:
     finally:
         for t in _TEMPS:
             cur.execute(f"DROP TABLE IF EXISTS {t}")
+
+
+_UNITS = {"b": 1, "bytes": 1, "kb": 1e3, "kib": 1024, "mb": 1e6, "mib": 1024**2, "gb": 1e9, "gib": 1024**3,
+          "tb": 1e12, "tib": 1024**4}
+
+
+def _batch_budget(cur) -> int:
+    """Linhas de documentos (C100, C170, C190...) por lote, proporcional ao limite de memória do DuckDB: ~1 KB por
+    linha (medido: a montagem usa 100–250 bytes por linha; margem de 4x ou mais). Com 4 GB: ~4 milhões de linhas."""
+    try:
+        v = str(cur.execute("SELECT current_setting('memory_limit')").fetchone()[0]).strip().lower()
+        num, unit = v.split()[0], (v.split()[1] if len(v.split()) > 1 else "b")
+        mem = float(num) * _UNITS.get(unit, 1)
+    except Exception:  # noqa: BLE001
+        mem = 1e9
+    return max(100_000, int(mem / 1000))
+
+
+def _plan_batches(cur, falta: list[int]) -> list[int]:
+    """Primeiro lote: arquivos em ordem até o orçamento de linhas (pelo menos um arquivo)."""
+    regs = ", ".join(f"'{r}'" for r in (*DOC_REGS, "C170", "C191", *ANAL_REGS))
+    ids = ", ".join(str(int(f)) for f in falta)
+    n = dict(cur.execute(f"SELECT file_id, sum(n) FROM linhas_contagem WHERE file_id IN ({ids}) AND reg IN ({regs}) "
+                         "GROUP BY 1").fetchall())
+    budget, lote, tot = _batch_budget(cur), [], 0
+    for f in falta:
+        k = int(n.get(f) or 0)
+        if lote and tot + k > budget:
+            break
+        lote.append(f)
+        tot += k
+    return lote
 
 
 def _refresh_dims(cur) -> None:
