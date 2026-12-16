@@ -4,7 +4,7 @@ import type { Meta, Options, ReportState, SavedFilter, SnapshotInfo, UiState } f
 
 export const DEFAULT_REPORT: ReportState = {
   rows: ['raiz_filial', 'cfop', 'fornecedor'], col: null,
-  metrics: ['vl_contabil', 'vl_bc_icms', 'vl_icms', 'aliq_media_icms', 'vl_icms_st_fcp', 'vl_ipi', 'vl_pis', 'vl_cofins'],
+  metrics: ['vl_contabil', 'vl_bc_icms', 'vl_icms', 'aliq_media_icms', 'vl_icms_st', 'vl_fcp', 'vl_ipi', 'vl_pis', 'vl_cofins'],
   sort: { by: 'vl_contabil', dir: 'desc' }, limit: 5000, texto: '', having: [], subtotais: false, layouts: [],
 }
 

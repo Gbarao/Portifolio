@@ -12,7 +12,10 @@ from app import config
 from app.parser.layouts import SF, index_of
 from app.parser.normalizer import SinkSet, pick, split_line
 
-TABLES = ["sf_part", "sf_item_cad", "sf_item_hist", "sf_doc", "sf_c170", "sf_anal", "sf_c191"]
+TABLES = ["sf_part", "sf_item_cad", "sf_item_hist", "sf_doc", "sf_c170", "sf_anal", "sf_c191", "sf_c101"]
+# Versão da leitura: suba ao passar a ler registros novos. Arquivos lidos por versão anterior são relidos ao
+# serem importados de novo (o hash igual não bloqueia) ou pelo botão "Reler" da tela Arquivos.
+PARSER_VERSION = 2   # 2: C101/D101 (FCP e ICMS da UF de destino)
 IND_OPER_SAIDA = "1"
 _SAIDA_TAG = IND_OPER_SAIDA + "|"
 
@@ -64,8 +67,10 @@ def _anal_idx(reg: str) -> list[int]:
 
 I_ANAL = {r: _anal_idx(r) for r in ("C190", "C590", "D190", "D590", "D730")}
 ANAL_PARENT = {"C190": "C100", "C590": "C500", "D190": "D100", "D590": "D500", "D730": "D700"}
-_CHILD = {"C170", "C191", *I_ANAL}
+_DIFAL = {"C101": "C100", "D101": "D100"}
+_CHILD = {"C170", "C191", *_DIFAL, *I_ANAL}
 I_C191 = _idx("C191", ["VL_FCP_OP", "VL_FCP_ST", "VL_FCP_RET"])
+I_DIFAL = {r: _idx(r, ["VL_FCP_UF_DEST", "VL_ICMS_UF_DEST", "VL_ICMS_UF_REM"]) for r in _DIFAL}
 
 
 def parse(path: str | Path, file_id: int, out_dir: Path) -> dict[str, int]:
@@ -98,6 +103,9 @@ def parse(path: str | Path, file_id: int, out_dir: Path) -> dict[str, int]:
                     elif reg == "C191":
                         if cur_doc_reg == "C100" and cur_anal is not None:
                             sinks.add("sf_c191", [file_id, doc_id, cur_anal, *pick(split_line(line), I_C191)])
+                    elif reg in _DIFAL:
+                        if cur_doc_reg == _DIFAL[reg]:
+                            sinks.add("sf_c101", [file_id, doc_id, *pick(split_line(line), I_DIFAL[reg])])
                     elif cur_doc_reg == ANAL_PARENT[reg]:
                         anal_id += 1
                         cur_anal = anal_id

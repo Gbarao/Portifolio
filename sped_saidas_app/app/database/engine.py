@@ -246,11 +246,14 @@ class SpedDatabase:
                 try:
                     t1 = time.perf_counter()
                     n = self._load_file(h, r["counts"])
-                    res.acao = "SUBSTITUIDO" if h.get("replace_ids") else "IMPORTADO"
+                    res.acao = ("RELIDO" if h.get("reler") else "SUBSTITUIDO" if h.get("replace_ids")
+                                else "IMPORTADO")
                     res.mensagem = (f"{r['counts'].get('_documentos', 0)} documentos de saída, {n} linhas na base, "
                                     f"{r['counts'].get('_linhas', 0)} linhas no arquivo, "
                                     f"{r['secs'] + time.perf_counter() - t1:.1f}s")
-                    if h.get("replace_ids"):
+                    if h.get("reler"):
+                        res.mensagem += " — relido com a versão atual do programa"
+                    elif h.get("replace_ids"):
                         res.mensagem += f" — substituiu arquivo(s) {h['replace_ids']}"
                     affected.add(h["competencia"])
                     affected.update(h.get("replace_comps", []))
@@ -286,8 +289,9 @@ class SpedDatabase:
 
     def _plan_imports(self, headers: list[dict], summary: ImportSummary) -> list[dict]:
         cur = self.cursor()
-        known = {row[0]: row[1] for row in cur.execute(
-            "SELECT hash_sha256, ativo FROM sys_arquivos_importados").fetchall()}
+        known = {row[0]: (row[1], row[2]) for row in cur.execute(
+            "SELECT hash_sha256, bool_or(ativo), max(CASE WHEN ativo THEN coalesce(versao_leitura, 1) END) "
+            "FROM sys_arquivos_importados GROUP BY hash_sha256").fetchall()}
         active = {}
         for row in cur.execute("SELECT tipo_sped, cnpj, competencia, id_arquivo, finalidade "
                                "FROM sys_arquivos_importados WHERE ativo").fetchall():
@@ -306,8 +310,11 @@ class SpedDatabase:
                     name, "IGNORADO", "EFD-Contribuições — este programa lê apenas o SPED Fiscal (EFD ICMS/IPI)",
                     h["tipo"], h["cnpj"], h["competencia"]))
                 continue
-            if h["sha256"] in known:
-                msg = "Arquivo idêntico já importado" + ("" if known[h["sha256"]] else " (versão substituída)")
+            ativo, versao = known.get(h["sha256"], (None, None))
+            if ativo and (versao or 1) < sped_fiscal.PARSER_VERSION:
+                h["reler"] = True   # mesmo arquivo, lido por versão anterior do programa: relê e substitui
+            elif h["sha256"] in known:
+                msg = "Arquivo idêntico já importado" + ("" if ativo else " (versão substituída)")
                 summary.resultados.append(ImportResult(name, "DUPLICADO", msg, h["tipo"], h["cnpj"], h["competencia"]))
                 continue
             if h["sha256"] in seen_hash:
@@ -366,6 +373,9 @@ class SpedDatabase:
                 try:
                     for old in h.get("replace_ids", []):
                         self._delete_file_rows(cur, old)
+                        if h.get("reler"):   # o mesmo arquivo relido: o registro antigo sai (não é versão substituída)
+                            cur.execute("DELETE FROM sys_arquivos_importados WHERE id_arquivo = ? AND hash_sha256 = ?",
+                                        [old, h["sha256"]])
                         cur.execute("UPDATE sys_arquivos_importados SET ativo = FALSE, substituido_por = ?, "
                                     "data_substituicao = current_timestamp WHERE id_arquivo = ?", [fid, old])
                     n = build.build_file(cur, self.parquet_dir, {"file_id": fid, "competencia": h["competencia"],
@@ -373,10 +383,11 @@ class SpedDatabase:
                     cur.execute(
                         "INSERT INTO sys_arquivos_importados (id_arquivo, hash_sha256, tipo_sped, cnpj, nome, uf, "
                         "competencia, dt_ini, dt_fin, finalidade, cod_ver, caminho_origem, tamanho_bytes, linhas, "
-                        "documentos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "documentos, versao_leitura) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         [fid, h["sha256"], h["tipo"], h["cnpj"], h["nome"], h["uf"], h["competencia"],
                          h["dt_ini"] or None, h["dt_fin"] or None, h["finalidade"], h["cod_ver"], h["path"],
-                         h["tamanho"], counts.get("_linhas", 0), counts.get("_documentos", 0)])
+                         h["tamanho"], counts.get("_linhas", 0), counts.get("_documentos", 0),
+                         sped_fiscal.PARSER_VERSION])
                     cur.execute("COMMIT")
                 except Exception:
                     cur.execute("ROLLBACK")
@@ -474,6 +485,25 @@ class SpedDatabase:
         return {"linhas": n, "segundos": time.perf_counter() - t0, "competencias": comps,
                 "sem_parquet": sem_parquet}
 
+    def outdated_files(self) -> list[dict]:
+        """Arquivos ativos lidos por versão anterior da leitura (precisam ser relidos para trazer registros novos)."""
+        cur = self.cursor()
+        try:
+            rows = cur.execute("SELECT id_arquivo, caminho_origem FROM sys_arquivos_importados WHERE ativo "
+                               "AND coalesce(versao_leitura, 1) < ? ORDER BY id_arquivo",
+                               [sped_fiscal.PARSER_VERSION]).fetchall()
+        finally:
+            cur.close()
+        return [{"id": r[0], "caminho": r[1], "existe": bool(r[1]) and Path(r[1]).is_file()} for r in rows]
+
+    def reread_outdated(self, progress: Callable[[str, float], None] | None = None,
+                        workers: int | None = None) -> tuple[ImportSummary, list[str]]:
+        """Relê, do caminho original, os arquivos lidos por versão anterior. Devolve o resumo e os caminhos ausentes."""
+        files = self.outdated_files()
+        faltam = [f["caminho"] or str(f["id"]) for f in files if not f["existe"]]
+        paths = [f["caminho"] for f in files if f["existe"]]
+        return (self.import_paths(paths, progress, workers) if paths else ImportSummary()), faltam
+
     # ------------------------------------------------------------------ gestão da base
     def list_files(self, somente_ativos: bool = True):
         where = "WHERE ativo" if somente_ativos else ""
@@ -557,13 +587,15 @@ class SpedDatabase:
                 (SELECT count(DISTINCT left(cnpj, 8)) FROM sys_arquivos_importados WHERE ativo),
                 (SELECT coalesce(sum(n_linhas), 0) FROM agg_filial),
                 (SELECT count(DISTINCT cnpj_filial) FROM agg_filial),
-                (SELECT count(DISTINCT competencia) FROM agg_filial)""").fetchone()
+                (SELECT count(DISTINCT competencia) FROM agg_filial),
+                (SELECT count(*) FROM sys_arquivos_importados WHERE ativo AND coalesce(versao_leitura, 1) < ?)""",
+                [sped_fiscal.PARSER_VERSION]).fetchone()
         finally:
             cur.close()
         size = self.db_path.stat().st_size if self.db_path.exists() else 0
         pq_size = sum(p.stat().st_size for p in self.parquet_dir.rglob("*.parquet"))
         return {"arquivos": r[0], "arquivos_sf": r[0], "arquivos_ec": 0, "empresas": r[1], "linhas_fato": r[2],
-                "filiais": r[3], "competencias": r[4], "db_mb": size / 1048576, "parquet_mb": pq_size / 1048576}
+                "filiais": r[3], "competencias": r[4], "arquivos_reler": r[5], "db_mb": size / 1048576, "parquet_mb": pq_size / 1048576}
 
     def import_log(self, limit: int = 500):
         return self.query("SELECT data, acao, arquivo, mensagem FROM sys_log_importacao ORDER BY id DESC LIMIT ?",

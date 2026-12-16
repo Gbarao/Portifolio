@@ -49,6 +49,8 @@ SCHEMAS: dict[str, list[tuple[str, str]]] = {
     "sf_anal": _cols("file_id:i doc_id:i anal_id:i reg cst_icms cfop aliq_icms:n vl_opr:n vl_bc_icms:n "
                      "vl_icms:n vl_bc_icms_st:n vl_icms_st:n vl_red_bc:n vl_ipi:n"),
     "sf_c191": _cols("file_id:i doc_id:i anal_id:i vl_fcp_op:n vl_fcp_st:n vl_fcp_ret:n"),
+    # C101 (NF-e) / D101 (CT-e): partilha do ICMS e FCP da UF de destino — consumidor final não contribuinte (EC 87/2015)
+    "sf_c101": _cols("file_id:i doc_id:i vl_fcp_uf_dest:n vl_icms_uf_dest:n vl_icms_uf_rem:n"),
 }
 
 

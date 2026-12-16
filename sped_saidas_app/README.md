@@ -54,7 +54,11 @@ python -m app.main --reconsolidar  # remonta a base de saídas a partir do cache
 2. Com C170: uma linha por item, valores do C170; base = VL_ITEM − VL_DESC + ICMS-ST + IPI. A diferença para o VL_OPR do
    analítico de mesmo CST + CFOP + alíquota é rateada pelo VL_ITEM (centavos no maior item): o total fecha com o C190.
 3. Sem C170: uma linha por registro analítico (C190, C590, D190, D590, D730), com os valores dele; sem item/NCM.
-4. FCP: C191 do C190, rateado como o valor.
+4. FCP: C191 do C190 (`VL_FCP_OP`, `VL_FCP_ST`, `VL_FCP_RET`), rateado como o valor; colunas `vl_fcp`, `vl_fcp_st`,
+   `vl_fcp_ret`. C101/D101 (EC 87/2015): `vl_fcp_uf_dest`, `vl_icms_uf_dest`, `vl_icms_uf_rem`, rateados entre as
+   linhas da nota pelo valor contábil (centavos na maior linha).
+   `PARSER_VERSION` (sped_fiscal.py) marca cada arquivo (`versao_leitura`); arquivos de versão anterior são relidos
+   ao reimportar (o hash igual não bloqueia) ou por `POST /api/hub/reread` (caminho original).
 5. PIS/COFINS: do C170 quando há item; sem item, VL_PIS/VL_COFINS do documento rateados entre os analíticos pelo valor.
 6. Destinatário = participante do documento (0150 do próprio arquivo); sem participante = `SEM PARTICIPANTE (CONSUMIDOR FINAL)`.
 7. Item unificado: de-para global pelo 0205 e pelo `COD_ANT_ITEM` do 0200 (vigente na competência mais recente),

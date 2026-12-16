@@ -18,7 +18,7 @@ interface Node { id: string; level: number; path: PathItem[]; code: any; desc?: 
 interface Bucket { status: 'loading' | 'done' | 'error'; nodes: Node[]; truncated?: boolean; error?: string }
 
 const CNPJ_DIMS = new Set(['filial', 'fornecedor'])
-const KPI_METRICS = ['vl_contabil', 'vl_bc_icms', 'vl_icms', 'aliq_media_icms', 'vl_icms_st_fcp', 'vl_ipi', 'vl_pis', 'vl_cofins', 'n_linhas']
+const KPI_METRICS = ['vl_contabil', 'vl_bc_icms', 'vl_icms', 'aliq_media_icms', 'vl_icms_st', 'vl_fcp', 'vl_fcp_st', 'vl_fcp_uf_dest', 'vl_ipi', 'vl_pis', 'vl_cofins', 'n_linhas']
 const metricType = (t: string): ColType => (({ money: 'money', qty: 'qty', price: 'price', int: 'int' } as any)[t] ?? 'text')
 
 export const hasRules = (r?: RuleGroup | null) => !!r && Array.isArray(r.rules) && r.rules.length > 0
@@ -263,7 +263,8 @@ export function AnalysisPage() {
           <Kpi label="Valor contábil" icon={<Receipt className="h-3.5 w-3.5" />} loading={!kpi} value={fmtBRL(kpi?.vl_contabil)}
             hint={<>{docs == null ? '…' : docs >= 100000 ? fmtCompact(docs) : fmtInt(docs)} documentos · {kpi?.n_linhas >= 100000 ? fmtCompact(kpi?.n_linhas) : fmtInt(kpi?.n_linhas)} linhas</>} />
           <Kpi label="ICMS" icon={<Landmark className="h-3.5 w-3.5" />} loading={!kpi} value={fmtBRL(kpi?.vl_icms)} />
-          <Kpi label="ICMS-ST + FCP" icon={<Landmark className="h-3.5 w-3.5" />} loading={!kpi} value={fmtBRL(kpi?.vl_icms_st_fcp)} />
+          <Kpi label="ICMS-ST" icon={<Landmark className="h-3.5 w-3.5" />} loading={!kpi} value={fmtBRL(kpi?.vl_icms_st)}
+            hint={kpi ? `FCP ${fmtBRL(kpi.vl_fcp)} · FCP-ST ${fmtBRL(kpi.vl_fcp_st)} · FCP DIFAL ${fmtBRL(kpi.vl_fcp_uf_dest)}` : undefined} />
           <Kpi label="IPI" icon={<Coins className="h-3.5 w-3.5" />} loading={!kpi} value={fmtBRL(kpi?.vl_ipi)} />
           <Kpi label="PIS" icon={<BadgePercent className="h-3.5 w-3.5" />} loading={!kpi} value={fmtBRL(kpi?.vl_pis)} />
           <Kpi label="COFINS" icon={<BadgePercent className="h-3.5 w-3.5" />} loading={!kpi} value={fmtBRL(kpi?.vl_cofins)} />
@@ -421,7 +422,7 @@ export function DocsPanel({ path, base, ctx, onClose, onExport, partLabel = 'Des
   }, [JSON.stringify(path), JSON.stringify(base)])
   const g = useMemo(() => tableToGrid(t, { sticky: 0, labels: { razao_social_fornecedor: partLabel, cnpj_cpf_fornecedor: `CNPJ ${partLabel}`, nome_filial: 'Filial' } }), [t, partLabel])
   const cols = useMemo(() => {
-    const order = ['num_doc', 'serie', 'dt_doc', 'dt_e_s', 'razao_social_fornecedor', 'cnpj_cpf_fornecedor', 'cfops', 'vl_contabil', 'vl_icms', 'vl_icms_st_fcp', 'vl_ipi', 'vl_pis', 'vl_cofins', 'qtd', 'linhas', 'chave', 'cod_mod', 'reg_doc', 'competencia', 'nome_filial', 'cnpj_filial', 'origem']
+    const order = ['num_doc', 'serie', 'dt_doc', 'dt_e_s', 'razao_social_fornecedor', 'cnpj_cpf_fornecedor', 'cfops', 'vl_contabil', 'vl_icms', 'vl_icms_st', 'vl_fcp', 'vl_fcp_st', 'vl_fcp_ret', 'vl_fcp_uf_dest', 'vl_icms_uf_dest', 'vl_icms_uf_rem', 'vl_ipi', 'vl_pis', 'vl_cofins', 'qtd', 'linhas', 'chave', 'cod_mod', 'reg_doc', 'competencia', 'nome_filial', 'cnpj_filial', 'origem']
     const by = Object.fromEntries(g.columns.map((c) => [c.key, c]))
     return order.filter((k) => by[k]).map((k, i) => ({ ...by[k], sticky: i === 0, width: k === 'num_doc' ? 110 : by[k].width }))
   }, [g])

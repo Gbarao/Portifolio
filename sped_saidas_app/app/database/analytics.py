@@ -30,6 +30,8 @@ DIMENSIONS: dict[str, tuple[str, str, str | None, str | None]] = {
     "cfop": ("CFOP", "cfop", None, None),
     "item": ("Item (código)", "cod_item_unificado", "max(descr_item)", "descr_item"),
     "descr_item": ("Descrição do item", "descr_item", None, None),
+    # DESCR_COMPL do C170 (texto livre por linha da nota): fica fora das agregadas, consultado na fato
+    "descr_compl": ("Descrição do item no C170", "descr_compl", None, None),
     "competencia": ("Competência", "competencia", None, None),
     "ano": ("Ano", "left(competencia, 4)", None, None),
     "uf_filial": ("UF Filial", "uf_filial", None, None),
@@ -73,7 +75,15 @@ METRICS: dict[str, tuple[str, str, str, set[str]]] = {
     "vl_bc_icms": ("BC ICMS", "sum(vl_bc_icms)", "money", {"vl_bc_icms"}),
     "vl_icms": ("ICMS", "sum(vl_icms)", "money", {"vl_icms"}),
     "vl_bc_icms_st": ("BC ICMS-ST", "sum(vl_bc_icms_st)", "money", {"vl_bc_icms_st"}),
-    "vl_icms_st_fcp": ("ICMS-ST + FCP",
+    "vl_icms_st": ("ICMS-ST", "sum(vl_icms_st)", "money", {"vl_icms_st"}),
+    "vl_fcp": ("FCP (C191)", "sum(vl_fcp)", "money", {"vl_fcp"}),
+    "vl_fcp_st": ("FCP-ST (C191)", "sum(vl_fcp_st)", "money", {"vl_fcp_st"}),
+    "vl_fcp_ret": ("FCP retido (C191)", "sum(vl_fcp_ret)", "money", {"vl_fcp_ret"}),
+    "vl_fcp_uf_dest": ("FCP DIFAL destino (C101)", "sum(vl_fcp_uf_dest)", "money", {"vl_fcp_uf_dest"}),
+    "vl_icms_uf_dest": ("ICMS DIFAL destino (C101)", "sum(vl_icms_uf_dest)", "money", {"vl_icms_uf_dest"}),
+    "vl_icms_uf_rem": ("ICMS DIFAL remetente (C101)", "sum(vl_icms_uf_rem)", "money", {"vl_icms_uf_rem"}),
+    # soma usada até a versão 1.1 (mantida para modelos salvos)
+    "vl_icms_st_fcp": ("ICMS-ST + FCP (soma)",
                        "sum(coalesce(vl_icms_st, 0) + coalesce(vl_fcp, 0) + coalesce(vl_fcp_st, 0))", "money",
                        {"vl_icms_st", "vl_fcp", "vl_fcp_st"}),
     "vl_bc_ipi": ("BC IPI", "sum(vl_bc_ipi)", "money", {"vl_bc_ipi"}),
@@ -102,7 +112,7 @@ METRICS: dict[str, tuple[str, str, str, set[str]]] = {
 }
 ROW_LEVEL_METRICS = {"n_docs"}   # exigem a fato linha a linha
 DEFAULT_METRICS = ["qtd", "unid", "preco_medio", "vl_item", "vl_desc", "vl_contabil", "vl_bc_icms", "vl_icms",
-                   "vl_bc_icms_st", "vl_icms_st_fcp", "vl_bc_ipi", "vl_ipi", "cst_pis", "vl_bc_pis", "vl_pis",
+                   "vl_bc_icms_st", "vl_icms_st", "vl_fcp", "vl_fcp_st", "vl_bc_ipi", "vl_ipi", "cst_pis", "vl_bc_pis", "vl_pis",
                    "cst_cofins", "vl_bc_cofins", "vl_cofins", "n_linhas"]
 
 
@@ -232,7 +242,10 @@ def documents(db, gf: dict | None, rules: dict | None, path: list[tuple[str, Any
                string_agg(DISTINCT cfop, ',' ORDER BY cfop) AS cfops, count(*) AS linhas,
                CAST(sum(qtd) AS DOUBLE) AS qtd, CAST(sum(vl_item) AS DOUBLE) AS vl_item,
                CAST(sum(vl_contabil) AS DOUBLE) AS vl_contabil, CAST(sum(vl_icms) AS DOUBLE) AS vl_icms,
-               CAST(sum(coalesce(vl_icms_st, 0) + coalesce(vl_fcp, 0) + coalesce(vl_fcp_st, 0)) AS DOUBLE) AS vl_icms_st_fcp,
+               CAST(sum(vl_icms_st) AS DOUBLE) AS vl_icms_st, CAST(sum(vl_fcp) AS DOUBLE) AS vl_fcp,
+               CAST(sum(vl_fcp_st) AS DOUBLE) AS vl_fcp_st, CAST(sum(vl_fcp_ret) AS DOUBLE) AS vl_fcp_ret,
+               CAST(sum(vl_fcp_uf_dest) AS DOUBLE) AS vl_fcp_uf_dest, CAST(sum(vl_icms_uf_dest) AS DOUBLE) AS vl_icms_uf_dest,
+               CAST(sum(vl_icms_uf_rem) AS DOUBLE) AS vl_icms_uf_rem,
                CAST(sum(vl_ipi) AS DOUBLE) AS vl_ipi, CAST(sum(vl_pis) AS DOUBLE) AS vl_pis,
                CAST(sum(vl_cofins) AS DOUBLE) AS vl_cofins, string_agg(DISTINCT origem, ',') AS origem
         FROM {_table(base)} WHERE {where}

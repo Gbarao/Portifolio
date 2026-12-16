@@ -15,7 +15,7 @@ const STATUS: Record<string, { label: string; cls: string; tone: Tone }> = {
   SF: { label: 'importado', cls: 'bg-ok/15 text-ok', tone: 'ok' },
   '': { label: 'ausente', cls: 'bg-bad/10 text-bad', tone: 'bad' },
 }
-const ACAO_TONE: Record<string, Tone> = { IMPORTADO: 'ok', SUBSTITUIDO: 'info', DUPLICADO: 'neutral', IGNORADO: 'warn', ERRO: 'bad', REMOVIDO: 'neutral' }
+const ACAO_TONE: Record<string, Tone> = { IMPORTADO: 'ok', RELIDO: 'info', SUBSTITUIDO: 'info', DUPLICADO: 'neutral', IGNORADO: 'warn', ERRO: 'bad', REMOVIDO: 'neutral' }
 
 export function FilesPage() {
   const { meta, dataChanged, options } = useApp()
@@ -68,15 +68,45 @@ export function FilesPage() {
         </div>
       )}
       <StatsRow stats={stats} />
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.25fr_1fr]">
+      {stats?.arquivos_reler > 0 && <RereadBanner n={stats.arquivos_reler} running={running} onJob={follow} />}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <ImportCard running={running} job={job} result={result} onStart={(id) => follow(id, (j) => {
           const c = j.result?.contagem || {}
-          return `Importação concluída em ${j.result?.segundos}s — ${c.IMPORTADO || 0} importado(s), ${c.SUBSTITUIDO || 0} substituído(s), ${c.DUPLICADO || 0} duplicado(s), ${c.IGNORADO || 0} ignorado(s), ${c.ERRO || 0} erro(s)`
+          return `Importação concluída em ${j.result?.segundos}s — ${c.IMPORTADO || 0} importado(s), ${c.RELIDO ? `${c.RELIDO} relido(s), ` : ''}${c.SUBSTITUIDO || 0} substituído(s), ${c.DUPLICADO || 0} duplicado(s), ${c.IGNORADO || 0} ignorado(s), ${c.ERRO || 0} erro(s)`
         })} />
         <ManageCard running={running} competencias={options?.competencias ?? []} onJob={follow} dataDir={meta.dataDir} />
       </div>
       <CoverageCard cov={cov} />
       <FilesCard files={files} running={running} onJob={follow} />
+    </div>
+  )
+}
+
+function RereadBanner({ n, running, onJob }: { n: number; running: boolean; onJob: (id: string, ok?: (j: Job) => string) => Promise<Job> }) {
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    setBusy(true)
+    try {
+      const r = await api.post<{ job: string }>('/api/hub/reread', {})
+      await onJob(r.job, (j) => {
+        const c = j.result?.contagem || {}
+        const f = j.result?.nao_encontrados?.length || 0
+        return `${c.RELIDO || 0} arquivo(s) relido(s) em ${j.result?.segundos}s` + (f ? ` — ${f} não encontrado(s) no caminho original: importe de novo a pasta deles` : '')
+      })
+    } catch (e: any) {
+      toast.error(e?.message || 'Falha')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-[12.5px]">
+      <AlertTriangle className="h-4 w-4 text-warn" />
+      <span className="flex-1">
+        {fmtInt(n)} arquivo(s) foram lidos por uma versão anterior e não trazem o C101/D101 (FCP e ICMS da UF de destino).
+        Releia-os do local original, ou importe de novo a pasta com os TXT.
+      </span>
+      <Button size="sm" disabled={running || busy} icon={<RotateCcw className="h-4 w-4" />} onClick={go}>Reler {fmtInt(n)} arquivo(s)</Button>
     </div>
   )
 }

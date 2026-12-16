@@ -44,6 +44,13 @@ COMO AS SAÍDAS SÃO MONTADAS
     entram no valor contábil pelo rateio do C190, para fechar com ele.
   - Nota sem itens (ex.: NF-e de emissão própria, NFC-e): uma linha por registro analítico (C190...), sem NCM.
   - NFC-e sem participante aparece como "SEM PARTICIPANTE (CONSUMIDOR FINAL)".
+  - FCP: o C191 (abaixo de cada C190) é rateado para as linhas como o valor e aparece em colunas próprias:
+    "FCP (C191)", "FCP-ST (C191)" e "FCP retido (C191)" (grupo "FCP e DIFAL" em Valores). O ICMS-ST fica separado.
+  - C101 (NF-e) / D101 (CT-e) — venda a consumidor final não contribuinte de outra UF (EC 87/2015):
+    "FCP DIFAL destino", "ICMS DIFAL destino" e "ICMS DIFAL remetente", rateados entre as linhas da nota pelo
+    valor contábil (o total da nota fecha com o C101).
+  - Descrição: "Descrição do item" vem do cadastro 0200 (pelo código do item); "Descrição do item no C170" é o
+    campo DESCR_COMPL da própria linha da nota (só existe onde há C170; nas demais aparece "(vazio)").
   - Item e NCM só existem onde o SPED Fiscal traz C170 nas notas de saída. Na prática, NF-e de emissão própria
     normalmente não tem C170 (o Guia Prático dispensa); quando o estado exige (ex.: PE na base analisada), o
     programa usa os itens. Nos demais, a saída aparece por CFOP/CST/alíquota, sem item.
@@ -55,6 +62,13 @@ DESEMPENHO (versão 1.1.0; 4 núcleos, base sintética)
   importação termina em 35 s com 280 MB (não há estouro de memória: o banco usa disco quando precisa).
   Um arquivo novo a mais leva cerca de 1,5 s para montar; abrir o programa não refaz nada.
   O limite de memória do banco é calculado pela RAM real do computador (inclusive no Windows).
+
+ATUALIZAÇÃO DA 1.1 PARA A 1.2
+  Ao abrir, a base é remontada automaticamente (sem reler os TXT) para criar as colunas novas.
+  Os arquivos lidos pela versão anterior não trazem o C101/D101: a tela "Arquivos" mostra um aviso com o botão
+  "Reler N arquivo(s)", que relê cada TXT do local de onde foi importado. Se a pasta mudou de lugar, basta
+  importar de novo a pasta com os TXT — arquivos já importados são relidos (não aparecem como duplicados).
+  Medição: remontagem de 12 arquivos (720 mil linhas) em 24 s; releitura dos 12 em 32 s.
 
 DADOS
   Tudo fica na subpasta "data" desta pasta (banco, cache Parquet, filtros, snapshots, exportações).

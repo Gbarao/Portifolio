@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS sys_arquivos_importados (
     substituido_por   BIGINT,
     data_substituicao TIMESTAMP
 );
+-- versão da leitura do TXT (sped_fiscal.PARSER_VERSION); bases antigas ficam com 1 e são relidas ao reimportar
+ALTER TABLE sys_arquivos_importados ADD COLUMN IF NOT EXISTS versao_leitura INTEGER DEFAULT 1;
 
 CREATE TABLE IF NOT EXISTS sys_log_importacao (
     id        BIGINT PRIMARY KEY DEFAULT nextval('seq_log'),
@@ -135,8 +137,12 @@ CREATE TABLE IF NOT EXISTS fato_saidas (
     vl_icms                   DECIMAL(18,2),
     vl_bc_icms_st             DECIMAL(18,2),
     vl_icms_st                DECIMAL(18,2),
-    vl_fcp                    DECIMAL(18,2),
-    vl_fcp_st                 DECIMAL(18,2),
+    vl_fcp                    DECIMAL(18,2), -- C191 VL_FCP_OP (rateado como o valor)
+    vl_fcp_st                 DECIMAL(18,2), -- C191 VL_FCP_ST
+    vl_fcp_ret                DECIMAL(18,2), -- C191 VL_FCP_RET
+    vl_fcp_uf_dest            DECIMAL(18,2), -- C101/D101 (rateado pelo valor contábil da nota)
+    vl_icms_uf_dest           DECIMAL(18,2), -- C101/D101
+    vl_icms_uf_rem            DECIMAL(18,2), -- C101/D101
     vl_bc_ipi                 DECIMAL(18,2),
     vl_ipi                    DECIMAL(18,2),
     vl_bc_pis                 DECIMAL(18,2),

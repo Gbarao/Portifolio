@@ -306,7 +306,8 @@ export function MetricsPicker() {
   const sel = new Set(state.metrics)
   const groups: [string, string[]][] = [
     ['Quantidades e valores', ['qtd', 'unid', 'preco_medio', 'vl_item', 'vl_desc', 'vl_contabil']],
-    ['ICMS / ST / IPI', ['vl_bc_icms', 'vl_icms', 'vl_bc_icms_st', 'vl_icms_st_fcp', 'vl_bc_ipi', 'vl_ipi']],
+    ['ICMS / ST / IPI', ['vl_bc_icms', 'vl_icms', 'vl_bc_icms_st', 'vl_icms_st', 'vl_bc_ipi', 'vl_ipi']],
+    ['FCP e DIFAL', ['vl_fcp', 'vl_fcp_st', 'vl_fcp_ret', 'vl_fcp_uf_dest', 'vl_icms_uf_dest', 'vl_icms_uf_rem']],
     ['PIS / COFINS', ['cst_pis', 'vl_bc_pis', 'vl_pis', 'cst_cofins', 'vl_bc_cofins', 'vl_cofins']],
     ['Alíquotas médias e contagens', ['aliq_media_icms', 'aliq_media_icms_st', 'aliq_media_ipi', 'n_linhas', 'n_docs']],
   ]

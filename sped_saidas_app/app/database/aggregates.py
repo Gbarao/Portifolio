@@ -14,10 +14,11 @@ As agregadas são mantidas de forma incremental, por competência, ao final de c
 from __future__ import annotations
 
 FATO = "fato_saidas"
-FATO_VERSION = "S1"   # altere ao mudar o esquema/lógica da base: força a remontagem (a partir dos Parquet) ao abrir
+FATO_VERSION = "S2"   # S2: FCP retido (C191) e C101/D101 em colunas próprias   # altere ao mudar o esquema/lógica da base: força a remontagem (a partir dos Parquet) ao abrir
 
 MEASURES = ["qtd", "vl_item", "vl_desc", "vl_rateio_c190", "vl_contabil", "vl_bc_icms", "vl_icms", "vl_bc_icms_st",
-            "vl_icms_st", "vl_fcp", "vl_fcp_st", "vl_bc_ipi", "vl_ipi", "vl_bc_pis", "vl_pis", "vl_bc_cofins",
+            "vl_icms_st", "vl_fcp", "vl_fcp_st", "vl_fcp_ret", "vl_fcp_uf_dest", "vl_icms_uf_dest",
+            "vl_icms_uf_rem", "vl_bc_ipi", "vl_ipi", "vl_bc_pis", "vl_pis", "vl_bc_cofins",
             "vl_cofins", "vl_icms_cbc", "vl_icms_st_cbc", "vl_ipi_cbc",
             "vl_pis_cbc", "vl_cofins_cbc"]
 

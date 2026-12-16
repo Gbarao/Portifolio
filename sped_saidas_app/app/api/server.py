@@ -31,7 +31,7 @@ from app.exporter import excel_writer
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 EXPORT_DIR = config.DATA_DIR / "exports"
 UPLOAD_DIR = config.DATA_DIR / "uploads"
-APP_VERSION = "1.1.0 saídas"
+APP_VERSION = "1.2.0 saídas"
 STATE_VERSION = 1
 
 
@@ -576,6 +576,20 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
         workers = int(q.get("workers") or config.PARSER_WORKERS)
         return {"job": jobs.start("import", _import_job, db, paths, workers)}
 
+    @api.post("/api/hub/reread")
+    def hub_reread():
+        files = db.outdated_files()
+        if not any(f["existe"] for f in files):
+            raise HTTPException(400, "Nenhum arquivo a reler foi encontrado no caminho original. "
+                                     "Importe de novo a pasta com os TXT: eles serão relidos.")
+
+        def run(prog):
+            s, faltam = db.reread_outdated(prog, config.PARSER_WORKERS)
+            r = _summary(s)
+            r["nao_encontrados"] = faltam[:2000]
+            return r
+        return {"job": jobs.start("import", run)}
+
     @api.post("/api/hub/upload")
     def hub_upload(files: list[UploadFile] = File(...)):
         dest = UPLOAD_DIR / time.strftime("%Y%m%d_%H%M%S")
@@ -668,11 +682,14 @@ def create_app(db: SpedDatabase | None = None, native: bool = False) -> FastAPI:
 
 
 def _import_job(prog, db: SpedDatabase, paths: list[str], workers: int) -> dict:
-    s = db.import_paths(paths, progress=prog, workers=workers)
+    return _summary(db.import_paths(paths, progress=prog, workers=workers))
+
+
+def _summary(s) -> dict:
     return {
         "segundos": round(s.segundos, 1),
         "competencias": s.competencias_reconsolidadas,
-        "contagem": {a: s.count(a) for a in ("IMPORTADO", "SUBSTITUIDO", "DUPLICADO", "IGNORADO", "ERRO")},
+        "contagem": {a: s.count(a) for a in ("IMPORTADO", "RELIDO", "SUBSTITUIDO", "DUPLICADO", "IGNORADO", "ERRO")},
         "resultados": [{"arquivo": Path(r.arquivo).name, "caminho": r.arquivo, "acao": r.acao, "mensagem": r.mensagem,
                         "tipo": r.tipo, "cnpj": r.cnpj, "competencia": r.competencia} for r in s.resultados[:2000]],
     }

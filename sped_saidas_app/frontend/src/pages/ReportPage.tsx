@@ -25,8 +25,8 @@ interface ReportResp {
 
 const SEP = '␟'
 const ADDITIVE_T = new Set(['money', 'qty', 'int'])
-const ALIQ = ['vl_contabil', 'vl_bc_icms', 'vl_icms', 'aliq_media_icms', 'vl_icms_st_fcp', 'aliq_media_icms_st', 'vl_ipi', 'aliq_media_ipi']
-const TRIB = ['vl_contabil', 'vl_bc_icms', 'vl_icms', 'vl_icms_st_fcp', 'vl_ipi', 'vl_pis', 'vl_cofins']
+const ALIQ = ['vl_contabil', 'vl_bc_icms', 'vl_icms', 'aliq_media_icms', 'vl_icms_st', 'vl_fcp', 'aliq_media_icms_st', 'vl_ipi', 'aliq_media_ipi']
+const TRIB = ['vl_contabil', 'vl_bc_icms', 'vl_icms', 'vl_icms_st', 'vl_fcp', 'vl_fcp_uf_dest', 'vl_ipi', 'vl_pis', 'vl_cofins']
 const PRESETS: ReportLayout[] = [
   { nome: 'Empresa › CFOP › Destinatário (valores e tributos)', rows: ['raiz_filial', 'cfop', 'fornecedor'], col: null, metrics: TRIB },
   { nome: 'Unidade › CFOP › Descrição do item (valores e tributos)', rows: ['filial', 'cfop', 'descr_item'], col: null, metrics: TRIB },
