@@ -51,6 +51,9 @@ COMO AS SAÍDAS SÃO MONTADAS
     valor contábil (o total da nota fecha com o C101).
   - Descrição: "Descrição do item" vem do cadastro 0200 (pelo código do item); "Descrição do item no C170" é o
     campo DESCR_COMPL da própria linha da nota (só existe onde há C170; nas demais aparece "(vazio)").
+  - Nota fiscal no relatório: "Número da nota", "Série da nota", "Data de emissão" (AAAA-MM-DD, para ordenar
+    certo) e "Chave da NF-e / CT-e" podem ser usados como linhas, junto com Filial, Destinatário, Item etc.
+    O número sozinho se repete entre filiais e meses: use Filial (ou a Chave) acima dele para separar as notas.
   - Item e NCM só existem onde o SPED Fiscal traz C170 nas notas de saída. Na prática, NF-e de emissão própria
     normalmente não tem C170 (o Guia Prático dispensa); quando o estado exige (ex.: PE na base analisada), o
     programa usa os itens. Nos demais, a saída aparece por CFOP/CST/alíquota, sem item.

@@ -89,3 +89,19 @@ def test_reimportar_arquivo_lido_por_versao_anterior_rele(db, tmp_path, monkeypa
     # já na versão atual: volta a ser duplicado
     assert db.import_paths([p], workers=1).resultados[0].acao == "DUPLICADO"
     assert db.scalar("SELECT sum(n_linhas) FROM agg_filial") == n
+
+
+def test_numero_da_nota_como_dimensao(db, tmp_path):
+    db.import_paths([_arquivo(tmp_path / "src")], workers=1)
+    r = A.report(db, None, None, ["filial", "num_doc", "serie", "dt_doc", "chave"], None, ["vl_contabil", "vl_fcp"],
+                 limit=None)
+    assert r["totals"]["vl_contabil"] == pytest.approx(sum(float(x) for (x,) in db.con.execute(
+        "SELECT vl_contabil FROM fato_saidas").fetchall()))
+    df = A.aggregate(db, None, None, ["num_doc", "dt_doc"], ["vl_contabil"], limit=None).to_dicts()
+    got = {(x["num_doc"], x["dt_doc"]): x["vl_contabil"] for x in df}
+    assert got[("1006", "2024-01-16")] == pytest.approx(1120.0)
+    assert got[("1008", "2024-01-17")] == pytest.approx(200.0)
+    assert A.source_for(None, None, ["num_doc"], ["vl_contabil"]) == "fato_saidas"
+    # drill a partir da nota
+    docs = A.documents(db, None, None, [("num_doc", "1006")]).to_dicts()
+    assert [d["num_doc"] for d in docs] == ["1006"]

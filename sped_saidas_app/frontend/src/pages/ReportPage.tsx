@@ -97,7 +97,7 @@ export function ReportPage() {
       const hasDesc = data.columns.includes(`${d}__desc`)
       cols.push({
         key: d, label: dimLabel(d), type: 'text', sticky: i === 0,
-        width: d === 'filial' ? 230 : d === 'fornecedor' ? 250 : d === 'descr_item' || d === 'item' ? 240 : hasDesc ? 230 : 110,
+        width: d === 'filial' ? 230 : d === 'fornecedor' ? 250 : d === 'descr_item' || d === 'item' || d === 'descr_compl' ? 240 : d === 'chave' ? 390 : hasDesc ? 230 : 110,
         render: (r) => r.cells.__sub
           ? (r.cells.__level === i
             ? <span className="flex min-w-0 items-center gap-1.5"><Sigma className="h-3.5 w-3.5 shrink-0 text-accent" /><DimCell dim={d} code={r.cells[d]} desc={r.cells[`${d}__desc`]} /></span>

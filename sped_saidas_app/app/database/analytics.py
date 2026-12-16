@@ -32,6 +32,11 @@ DIMENSIONS: dict[str, tuple[str, str, str | None, str | None]] = {
     "descr_item": ("Descrição do item", "descr_item", None, None),
     # DESCR_COMPL do C170 (texto livre por linha da nota): fica fora das agregadas, consultado na fato
     "descr_compl": ("Descrição do item no C170", "descr_compl", None, None),
+    # documento (uma linha por nota): fora das agregadas, consultados na fato
+    "num_doc": ("Número da nota", "num_doc", None, None),
+    "serie": ("Série da nota", "serie", None, None),
+    "chave": ("Chave da NF-e / CT-e", "chave", None, None),
+    "dt_doc": ("Data de emissão", "strftime(dt_doc, '%Y-%m-%d')", None, None),
     "competencia": ("Competência", "competencia", None, None),
     "ano": ("Ano", "left(competencia, 4)", None, None),
     "uf_filial": ("UF Filial", "uf_filial", None, None),
@@ -50,7 +55,7 @@ DIMENSIONS: dict[str, tuple[str, str, str | None, str | None]] = {
     "aliq_icms": ("Alíquota ICMS", "aliq_icms", None, None),
     "origem": ("Origem da Linha", "origem", None, None),
 }
-_DIM_COLS = {"ano": {"competencia"}}
+_DIM_COLS = {"ano": {"competencia"}, "dt_doc": {"dt_doc"}}
 DEFAULT_HIERARCHY = ["raiz_filial", "cfop", "fornecedor", "item"]
 
 
