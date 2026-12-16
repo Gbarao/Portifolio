@@ -52,14 +52,38 @@ def _parse_worker(args: tuple[str, int, str]) -> dict:
         return {"ok": False, "file_id": file_id, "error": f"{type(e).__name__}: {e}"}
 
 
+def _total_ram() -> int | None:
+    """Memória física total em bytes (Linux/macOS via sysconf; Windows via GlobalMemoryStatusEx)."""
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError, AttributeError):
+        pass
+    try:
+        import ctypes
+
+        class _MS(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        ms = _MS()
+        ms.dwLength = ctypes.sizeof(_MS)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):  # type: ignore[attr-defined]
+            return int(ms.ullTotalPhys)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def _memory_limit() -> str:
+    """Teto de RAM do DuckDB. Em porcentagem, calculado sobre a RAM real (antes, no Windows, ficava fixo em 4 GB)."""
     v = config.DUCKDB_MEMORY_LIMIT
     if v.endswith("%"):
-        try:
-            total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-            return f"{max(1, int(total * float(v[:-1]) / 100 / 1024**3))}GB"
-        except (ValueError, OSError, AttributeError):
+        total = _total_ram()
+        if not total:
             return "4GB"
+        return f"{max(1, int(total * float(v[:-1]) / 100 / 1024**2))}MB"
     return v
 
 
@@ -249,7 +273,8 @@ class SpedDatabase:
         self._finish_log(summary)
         if affected:
             prog("Atualizando os resumos do relatório...", 0.92)
-            summary.competencias_reconsolidadas = self._refresh(sorted(affected), sorted(cnpjs))
+            summary.competencias_reconsolidadas = self._refresh(
+                sorted(affected), sorted(cnpjs), lambda m, f: prog(m, 0.92 + 0.07 * f))
         prog("Concluído", 1.0)
         summary.segundos = time.perf_counter() - t0
         return summary
@@ -362,27 +387,46 @@ class SpedDatabase:
             self._drop_parquet(old)
         return n
 
-    def _refresh(self, competencias: list[str], cnpjs: list[str]) -> list[str]:
-        """De-para de códigos de item + agregadas das competências afetadas."""
+    def _refresh(self, competencias: list[str], cnpjs: list[str],
+                 progress: Callable[[str, float], None] | None = None) -> list[str]:
+        """De-para de códigos de item + agregadas das competências afetadas.
+
+        Cada competência é atualizada na sua própria transação: a memória usada é a de um mês, não a da base
+        inteira, e o banco é liberado entre um mês e outro (as telas continuam respondendo)."""
         with self.write_lock:
             cur = self.con.cursor()
             try:
                 cur.execute("BEGIN TRANSACTION")
                 try:
                     comps = sorted(set(competencias) | set(build.apply_depara(cur, cnpjs)))
-                    cur.execute("CREATE OR REPLACE TEMP TABLE _scope (competencia VARCHAR)")
-                    cur.executemany("INSERT INTO _scope VALUES (?)", [[c] for c in comps])
-                    cur.execute("SET preserve_insertion_order = true")  # mantém a ordenação física da carga
-                    for _, sql in aggregates.refresh_steps():
-                        cur.execute(sql)
                     cur.execute("COMMIT")
                 except Exception:
                     cur.execute("ROLLBACK")
                     raise
-                finally:
-                    cur.execute("SET preserve_insertion_order = false")
             finally:
                 cur.close()
+        for i, comp in enumerate(comps, 1):
+            if progress:
+                progress(f"Atualizando os resumos do relatório ({i}/{len(comps)}): {comp}", i / max(1, len(comps)))
+            with self.write_lock:
+                cur = self.con.cursor()
+                try:
+                    cur.execute("CREATE OR REPLACE TEMP TABLE _scope (competencia VARCHAR)")
+                    cur.execute("INSERT INTO _scope VALUES (?)", [comp])
+                    cur.execute("SET preserve_insertion_order = true")  # mantém a ordenação física da carga
+                    cur.execute("BEGIN TRANSACTION")
+                    try:
+                        for _, sql in aggregates.refresh_steps():
+                            cur.execute(sql)
+                        cur.execute("COMMIT")
+                    except Exception:
+                        cur.execute("ROLLBACK")
+                        raise
+                finally:
+                    try:
+                        cur.execute("SET preserve_insertion_order = false")
+                    finally:
+                        cur.close()
         return comps
 
     # ------------------------------------------------------------------ remontagem
@@ -426,7 +470,7 @@ class SpedDatabase:
         if competencias is None:   # inclui competências que ficaram sem arquivo
             comps = sorted(set(comps) | {r[0] for r in self.cursor().execute(
                 f"SELECT DISTINCT competencia FROM {aggregates.AGGREGATES[0][0]}").fetchall()})
-        comps = self._refresh(comps, sorted({f[2] for f in files}))
+        comps = self._refresh(comps, sorted({f[2] for f in files}), lambda m, f: prog(m, 0.95 + 0.04 * f))
         return {"linhas": n, "segundos": time.perf_counter() - t0, "competencias": comps,
                 "sem_parquet": sem_parquet}
 

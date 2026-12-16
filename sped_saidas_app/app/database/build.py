@@ -105,7 +105,7 @@ def build_file(cur, parquet_dir: Path, info: dict) -> int:
                r.cod_nat, r.aliq_icms, r.vl_bc_icms, r.vl_icms, r.vl_bc_icms_st, r.vl_icms_st, r.vl_fcp, r.vl_fcp_st,
                r.cst_ipi, r.aliq_ipi, r.vl_bc_ipi, r.vl_ipi, r.cst_pis, r.aliq_pis, r.vl_bc_pis, r.vl_pis, r.cst_cofins,
                r.aliq_cofins, r.vl_bc_cofins, r.vl_cofins, r.cod_cta, FALSE AS flag_item_sintetico,
-               r.anal_id IS NULL AS flag_sem_c190
+               r.anal_id IS NULL AS flag_sem_c190, r.num_item AS lid
         FROM s_item_r r JOIN s_doc d ON d.doc_id = r.doc_id
         UNION ALL BY NAME
         SELECT d.*, 'SF_' || a.reg || '_SINTETICO' AS origem, NULL::BIGINT AS num_item,
@@ -117,15 +117,15 @@ def build_file(cur, parquet_dir: Path, info: dict) -> int:
                a.vl_bc_icms, a.vl_icms, a.vl_bc_icms_st, a.vl_icms_st, a.fcp_op AS vl_fcp, a.fcp_st AS vl_fcp_st,
                NULL AS cst_ipi, NULL AS aliq_ipi, NULL AS vl_bc_ipi, a.vl_ipi, NULL AS cst_pis, NULL AS aliq_pis,
                NULL AS vl_bc_pis, NULL AS vl_pis, NULL AS cst_cofins, NULL AS aliq_cofins, NULL AS vl_bc_cofins,
-               NULL AS vl_cofins, NULL AS cod_cta, TRUE AS flag_item_sintetico, FALSE AS flag_sem_c190
+               NULL AS vl_cofins, NULL AS cod_cta, TRUE AS flag_item_sintetico, FALSE AS flag_sem_c190,
+               a.anal_id AS lid
         FROM s_anal a JOIN s_doc d ON d.doc_id = a.doc_id
         LEFT JOIN ref_item_sintetico m ON m.cod_mod = d.cod_mod
         WHERE a.reg <> 'C190' OR NOT EXISTS (SELECT 1 FROM s_item_r r WHERE r.doc_id = a.doc_id AND r.anal_id = a.anal_id)""")
     # PIS/COFINS do documento rateado entre as linhas sem item (documentos sem nenhum C170)
     cur.execute("""CREATE OR REPLACE TEMP TABLE s_lin2 AS
         WITH x AS (
-            SELECT l.*, row_number() OVER () AS lid,
-                   bool_and(flag_item_sintetico) OVER (PARTITION BY doc_id) AS so_sint
+            SELECT l.*, bool_and(flag_item_sintetico) OVER (PARTITION BY doc_id) AS so_sint
             FROM s_lin l
         ), y AS (
             SELECT x.*, sum(abs(vl_contabil)) OVER d AS sw, count(*) OVER d AS n,
@@ -147,21 +147,22 @@ def build_file(cur, parquet_dir: Path, info: dict) -> int:
     # carga final: participante, cadastro do item e de-para de códigos (0205 / COD_ANT_ITEM) do próprio arquivo
     ins = [info["nome"], info["uf"]]
     cur.execute(f"""INSERT INTO {FATO} BY NAME
-        WITH part AS (SELECT DISTINCT ON (cod_part) * FROM x_sf_part ORDER BY cod_part),
+        WITH part AS (
+            SELECT p.cod_part, p.nome,
+                   COALESCE(NULLIF(regexp_replace(coalesce(p.cnpj, ''), '\\D', '', 'g'), ''),
+                            NULLIF(regexp_replace(coalesce(p.cpf, ''), '\\D', '', 'g'), ''),
+                            'EXT:' || upper(trim(coalesce(p.nome, p.cod_part)))) AS dest,
+                   CASE WHEN coalesce(p.cod_pais, '1058') NOT IN ('1058', '01058', '') THEN 'EX' ELSE u.uf END AS uf_dest
+            FROM (SELECT DISTINCT ON (cod_part) * FROM x_sf_part ORDER BY cod_part) p
+            LEFT JOIN ref_uf_ibge u ON u.cod = left(p.cod_mun, 2)),
         cat AS (SELECT DISTINCT ON (cod_item) * FROM x_sf_item_cad ORDER BY cod_item),
         n AS (
-            SELECT l.*, COALESCE(NULLIF(regexp_replace(coalesce(p.cnpj, ''), '\\D', '', 'g'), ''),
-                                 NULLIF(regexp_replace(coalesce(p.cpf, ''), '\\D', '', 'g'), ''),
-                                 CASE WHEN p.cod_part IS NOT NULL THEN 'EXT:' || upper(trim(coalesce(p.nome, p.cod_part))) END,
-                                 CASE WHEN l.cod_part IS NULL THEN '{SEM_PART}' END,
-                                 'PART:' || l.cod_part) AS dest, p.nome AS nome_part,
-                   CASE WHEN p.cod_part IS NULL THEN NULL
-                        WHEN coalesce(p.cod_pais, '1058') NOT IN ('1058', '01058', '') THEN 'EX' ELSE u.uf END AS uf_dest,
+            SELECT l.*, COALESCE(p.dest, CASE WHEN l.cod_part IS NULL THEN '{SEM_PART}' END, 'PART:' || l.cod_part) AS dest,
+                   p.nome AS nome_part, p.uf_dest,
                    c.descr_item AS c_descr, c.tipo_item AS c_tipo, c.cod_ncm AS c_ncm, c.ex_ipi AS c_ex, c.cest AS c_cest,
                    c.cod_barra AS c_barra, c.unid_inv AS c_unid
             FROM s_lin2 l
             LEFT JOIN part p ON p.cod_part = l.cod_part
-            LEFT JOIN ref_uf_ibge u ON u.cod = left(p.cod_mun, 2)
             LEFT JOIN cat c ON c.cod_item = l.cod_item AND NOT l.flag_item_sintetico
         )
         SELECT n.competencia, n.cnpj_filial, CAST($1 AS VARCHAR) AS nome_filial, CAST($2 AS VARCHAR) AS uf_filial,
@@ -185,9 +186,8 @@ def build_file(cur, parquet_dir: Path, info: dict) -> int:
                CASE WHEN coalesce(n.vl_bc_ipi, 0) > 0 THEN coalesce(n.vl_ipi, 0) ELSE 0 END AS vl_ipi_cbc,
                CASE WHEN coalesce(n.vl_bc_pis, 0) > 0 THEN coalesce(n.vl_pis, 0) ELSE 0 END AS vl_pis_cbc,
                CASE WHEN coalesce(n.vl_bc_cofins, 0) > 0 THEN coalesce(n.vl_cofins, 0) ELSE 0 END AS vl_cofins_cbc
-        FROM n
-        ORDER BY n.dest, n.cod_item, n.doc_id""", ins)
-    n = cur.execute(f"SELECT count(*) FROM {FATO} WHERE file_id = ?", [fid]).fetchone()[0]
+        FROM n""", ins)
+    n = cur.execute("SELECT count(*) FROM s_lin2").fetchone()[0]   # mesmas linhas gravadas (sem varrer a base)
     # de-para de códigos de item (0205 e COD_ANT_ITEM do 0200) informado por este arquivo
     cur.execute("""INSERT INTO sf_depara
         SELECT DISTINCT ?, ?, ?, cod_ant, cod_atual FROM (
@@ -204,7 +204,7 @@ def build_file(cur, parquet_dir: Path, info: dict) -> int:
                           sum(coalesce(vl_icms, 0)) AS icms, sum(coalesce(vl_icms_st, 0)) AS st, sum(coalesce(vl_ipi, 0)) AS ipi,
                           count(*) FILTER (WHERE NOT flag_item_sintetico) AS itens,
                           string_agg(DISTINCT cfop, ', ' ORDER BY cfop) AS cfops
-                   FROM {FATO} WHERE file_id = {fid} GROUP BY ALL)
+                   FROM s_lin2 GROUP BY ALL)
         SELECT d.competencia, d.cnpj_filial, d.reg_doc, d.cod_mod, d.num_doc, d.ser AS serie, d.dt_doc, d.chave, f.cfops,
                f.itens, CAST(coalesce(a.opr, 0) AS DOUBLE) AS sped_valor, CAST(f.opr AS DOUBLE) AS rel_valor,
                CAST(coalesce(a.bc, 0) AS DOUBLE) AS sped_bc_icms, CAST(f.bc AS DOUBLE) AS rel_bc_icms,

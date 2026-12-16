@@ -14,6 +14,7 @@ from app.parser.normalizer import SinkSet, pick, split_line
 
 TABLES = ["sf_part", "sf_item_cad", "sf_item_hist", "sf_doc", "sf_c170", "sf_anal", "sf_c191"]
 IND_OPER_SAIDA = "1"
+_SAIDA_TAG = IND_OPER_SAIDA + "|"
 
 
 def _idx(reg: str, names: list[str]) -> list[int]:
@@ -76,15 +77,16 @@ def parse(path: str | Path, file_id: int, out_dir: Path) -> dict[str, int]:
     cur_item: str | None = None
     lines = 0
     try:
-        with open(path, "r", encoding=config.FILE_ENCODING, errors="replace", newline="") as f:
+        with open(path, "r", encoding=config.FILE_ENCODING, errors="replace", newline="", buffering=1 << 20) as f:
             for line in f:
                 lines += 1
                 reg = line[1:5]
                 if reg in I_DOC:  # documento pai
-                    p = split_line(line)
-                    if len(p) < 2 or p[1] != IND_OPER_SAIDA:  # entradas ficam fora
+                    # IND_OPER é o 1º campo de C100/C500/D100/D500/D700: entradas saem sem dividir a linha
+                    if line[6:8] != _SAIDA_TAG:
                         cur_doc_reg = None
                         continue
+                    p = split_line(line)
                     doc_id += 1
                     cur_doc_reg = reg
                     cur_anal = None

@@ -31,7 +31,7 @@ from app.exporter import excel_writer
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 EXPORT_DIR = config.DATA_DIR / "exports"
 UPLOAD_DIR = config.DATA_DIR / "uploads"
-APP_VERSION = "1.0.0 saídas"
+APP_VERSION = "1.1.0 saídas"
 STATE_VERSION = 1
 
 

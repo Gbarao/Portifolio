@@ -44,12 +44,17 @@ COMO AS SAÍDAS SÃO MONTADAS
     entram no valor contábil pelo rateio do C190, para fechar com ele.
   - Nota sem itens (ex.: NF-e de emissão própria, NFC-e): uma linha por registro analítico (C190...), sem NCM.
   - NFC-e sem participante aparece como "SEM PARTICIPANTE (CONSUMIDOR FINAL)".
+  - Item e NCM só existem onde o SPED Fiscal traz C170 nas notas de saída. Na prática, NF-e de emissão própria
+    normalmente não tem C170 (o Guia Prático dispensa); quando o estado exige (ex.: PE na base analisada), o
+    programa usa os itens. Nos demais, a saída aparece por CFOP/CST/alíquota, sem item.
   - Cada arquivo é montado uma única vez, na importação. Abrir o programa não refaz nada.
 
-DESEMPENHO (medido em máquina de 4 núcleos, base sintética)
-  12 arquivos, 346 MB, 2,4 milhões de linhas de TXT (240 mil notas de saída + 240 mil de entrada):
-  importação completa em 21 s; um arquivo novo a mais em 3,5 s; abertura do programa em 0,3 s;
-  relatórios e filtros entre 0,03 s e 0,07 s.
+DESEMPENHO (versão 1.1.0; 4 núcleos, base sintética)
+  12 arquivos, 346 MB, 2,4 milhões de linhas de TXT (720 mil linhas de saída):
+  importação completa em 27 s, pico de 0,9 GB de memória; com o limite de memória reduzido a 120 MB a mesma
+  importação termina em 35 s com 280 MB (não há estouro de memória: o banco usa disco quando precisa).
+  Um arquivo novo a mais leva cerca de 1,5 s para montar; abrir o programa não refaz nada.
+  O limite de memória do banco é calculado pela RAM real do computador (inclusive no Windows).
 
 DADOS
   Tudo fica na subpasta "data" desta pasta (banco, cache Parquet, filtros, snapshots, exportações).

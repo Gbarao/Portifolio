@@ -72,8 +72,15 @@ representam o **destinatário**; a interface mostra "Destinatário".
 - Cada arquivo é montado na importação, em uma transação; importar um arquivo novo não refaz os anteriores.
 - Abrir o programa não executa montagem nenhuma (exceto se a versão da base mudar: `FATO_VERSION`).
 
-Medição (4 núcleos, base sintética de `tests/perf_gen.py`: 12 arquivos, 346 MB, 2,4 milhões de linhas):
-importação 21 s; arquivo adicional 3,5 s; abertura 0,3 s; relatórios 0,03–0,07 s.
+- Parser descarta documentos de entrada pelo campo IND_OPER antes de dividir a linha; leitura com buffer de 1 MB.
+- Montagem por arquivo: CNPJ/CPF, nome e UF do destinatário calculados uma vez por participante (não por linha);
+  sem ORDER BY na gravação; contagem e conferência lidas da tabela temporária do arquivo (não varrem a base).
+- Agregados atualizados por competência, cada uma em sua transação (memória limitada mesmo com muitos estados).
+- Limite de memória do DuckDB pela RAM real (`sysconf` ou `GlobalMemoryStatusEx` no Windows).
+
+Medição v1.1.0 (4 núcleos, base sintética de `tests/perf_gen.py`: 12 arquivos, 346 MB, 2,4 milhões de linhas,
+720 mil linhas de saída): importação 27 s / pico 0,9 GB; com `memory_limit` 120 MB: 35 s / 280 MB;
+reconstrução completa 25,5 s (v1.0.0: 29,7 s), resultado idêntico (EXCEPT ALL = 0 em fato e conferência).
 
 ```bash
 python -m tests.perf_gen DESTINO 20000 4 3   # 20 mil notas de saída (+20 mil de entrada) × 4 filiais × 3 meses
